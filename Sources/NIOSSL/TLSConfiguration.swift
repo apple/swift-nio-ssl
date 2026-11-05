@@ -379,6 +379,25 @@ public struct TLSConfiguration {
     /// The private key associated with the leaf certificate.
     public var privateKey: NIOSSLPrivateKeySource?
 
+    /// A private key whose public key is offered as a raw public key (RFC 7250).
+    ///
+    /// The key must be an RSA, ECDSA P-256, P-384 or P-521, Ed25519 or ML-DSA key.
+    ///
+    /// When set, a peer that supports raw public keys can negotiate one and then receives the bare
+    /// public key of this key. Peers that don't support raw public keys keep receiving
+    /// ``certificateChain`` (signed with ``privateKey``), if one is configured. The two identities
+    /// are independent and may use different key types. A server that holds both uses the raw public
+    /// key whenever the client accepts it. A client that holds both offers both, and the server chooses.
+    ///
+    /// ``signingSignatureAlgorithms`` filters both identities. A client whose only identity is a raw
+    /// public key fails against any server that requests a client certificate without negotiating raw
+    /// public keys.
+    ///
+    /// Must not be a custom private key. Can't be combined with ``sslContextCallback``,
+    /// ``tls13PreSharedKeyClientCallback`` or ``tls13PreSharedKeyServerCallback``.
+    /// Defaults to `nil`.
+    internal var rawPublicKeyIdentity: NIOSSLPrivateKey? = nil
+
     internal var _pskClientIdentityProvider: _NIOPSKClientIdentityProvider?
     internal var _pskServerIdentityProvider: _NIOPSKServerIdentityProvider?
 
@@ -657,6 +676,7 @@ extension TLSConfiguration {
             && self.certificateVerification == comparing.certificateVerification
             && self.trustRoots == comparing.trustRoots && self.additionalTrustRoots == comparing.additionalTrustRoots
             && self.certificateChain == comparing.certificateChain && self.privateKey == comparing.privateKey
+            && self.rawPublicKeyIdentity == comparing.rawPublicKeyIdentity
             && self.encodedApplicationProtocols == comparing.encodedApplicationProtocols
             && self.shutdownTimeout == comparing.shutdownTimeout && isKeyLoggerCallbacksEqual
             && self.renegotiationSupport == comparing.renegotiationSupport
@@ -683,6 +703,7 @@ extension TLSConfiguration {
         hasher.combine(additionalTrustRoots)
         hasher.combine(certificateChain)
         hasher.combine(privateKey)
+        hasher.combine(self.rawPublicKeyIdentity)
         hasher.combine(encodedApplicationProtocols)
         hasher.combine(shutdownTimeout)
         hasher.combine(ClosureBits(keyLogCallback))
@@ -761,6 +782,36 @@ extension TLSConfiguration {
             pskServerProvider: nil,
             pskHint: nil
         )
+    }
+
+    /// Creates a TLS configuration for a server that authenticates only with a raw public key
+    /// (RFC 7250).
+    ///
+    /// Like ``makeServerConfiguration(certificateChain:privateKey:)``, but without an X.509
+    /// identity and with ``minimumTLSVersion`` set to ``TLSVersion/tlsv13``.
+    internal static func makeServerConfiguration(rawPublicKeyIdentity: NIOSSLPrivateKey) -> TLSConfiguration {
+        var configuration = TLSConfiguration(
+            cipherSuites: defaultCipherSuites,
+            verifySignatureAlgorithms: nil,
+            signingSignatureAlgorithms: nil,
+            minimumTLSVersion: .tlsv13,
+            maximumTLSVersion: nil,
+            certificateVerification: .none,
+            trustRoots: .default,
+            certificateChain: [],
+            privateKey: nil,
+            applicationProtocols: [],
+            shutdownTimeout: .seconds(5),
+            keyLogCallback: nil,
+            renegotiationSupport: .none,
+            additionalTrustRoots: [],
+            sendCANameList: false,
+            pskClientProvider: nil,
+            pskServerProvider: nil,
+            pskHint: nil
+        )
+        configuration.rawPublicKeyIdentity = rawPublicKeyIdentity
+        return configuration
     }
 
     /// Create a TLS configuration for use with server-side or client-side contexts that uses Pre-Shared Keys for TLS 1.2 and below.
@@ -1380,5 +1431,71 @@ extension TLSConfiguration {
         }
 
         return settings
+    }
+}
+
+// MARK: Raw public keys
+
+extension TLSConfiguration {
+    /// Validates the raw public key settings against the rest of the configuration.
+    ///
+    /// - throws: ``NIOSSLExtraError/invalidRawPublicKeyConfiguration`` if the settings conflict.
+    internal func validateRawPublicKeySettings() throws {
+        // TLS 1.3 pre-shared key handshakes don't use certificates, and their policy decides whether certificate
+        // handshakes are allowed at all. Raw public keys would bypass that policy, or be bypassed by it.
+        let usesTLS13PreSharedKeys =
+            self.tls13PreSharedKeyClientCallback != nil || self.tls13PreSharedKeyServerCallback != nil
+
+        if let identity = self.rawPublicKeyIdentity {
+            switch identity.representation {
+            case .native(let key):
+                if !Self.canAuthenticateAsRawPublicKey(key) {
+                    throw NIOSSLExtraError.invalidRawPublicKeyConfiguration(
+                        reason:
+                            "rawPublicKeyIdentity must be an RSA, ECDSA P-256, P-384 or P-521, Ed25519 or ML-DSA key"
+                    )
+                }
+            case .custom:
+                throw NIOSSLExtraError.invalidRawPublicKeyConfiguration(
+                    reason: "rawPublicKeyIdentity can't be a custom private key"
+                )
+            }
+
+            if self.sslContextCallback != nil {
+                throw NIOSSLExtraError.invalidRawPublicKeyConfiguration(
+                    reason: "rawPublicKeyIdentity can't be combined with sslContextCallback"
+                )
+            }
+
+            // Raw public keys would undermine the pre-shared key policy. A server that only accepts pre-shared keys
+            // could complete certificate handshakes with one. A server that prefers a matching pre-shared key
+            // wouldn't get to: BoringSSL uses the first credential that matches, and the context's raw public key
+            // comes before the pre-shared keys that each connection adds.
+            if usesTLS13PreSharedKeys {
+                throw NIOSSLExtraError.invalidRawPublicKeyConfiguration(
+                    reason: "rawPublicKeyIdentity can't be combined with TLS 1.3 pre-shared keys"
+                )
+            }
+        }
+    }
+
+    /// Whether `key` is of a type that can authenticate a TLS peer as a raw public key.
+    ///
+    /// These are the key types that BoringSSL accepts in a peer's SubjectPublicKeyInfo. The list mirrors the one in
+    /// `ssl_parse_peer_subject_public_key_info`, so check it when updating BoringSSL. All of them can sign.
+    private static func canAuthenticateAsRawPublicKey(_ key: OpaquePointer) -> Bool {
+        switch EVP_PKEY_id(key) {
+        case EVP_PKEY_EC:
+            switch EVP_PKEY_get_ec_curve_nid(key) {
+            case NID_X9_62_prime256v1, NID_secp384r1, NID_secp521r1:
+                return true
+            default:
+                return false
+            }
+        case EVP_PKEY_RSA, EVP_PKEY_ED25519, EVP_PKEY_ML_DSA_44, EVP_PKEY_ML_DSA_65, EVP_PKEY_ML_DSA_87:
+            return true
+        default:
+            return false
+        }
     }
 }

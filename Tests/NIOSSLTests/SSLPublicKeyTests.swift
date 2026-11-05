@@ -152,7 +152,7 @@ struct SSLPublicKeyTests {
 // MARK: - Helpers
 
 /// Returns the DER encoded SubjectPublicKeyInfo of `pkey`. Doesn't consume `pkey`.
-private func spkiDER(of pkey: OpaquePointer) -> [UInt8] {
+func spkiDER(of pkey: OpaquePointer) -> [UInt8] {
     let length = i2d_PUBKEY(pkey, nil)
     precondition(length > 0)
 
