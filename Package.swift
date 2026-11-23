@@ -88,6 +88,7 @@ let package = Package(
             name: "CNIOBoringSSL",
             exclude: ["CMakeLists.txt"],
             cSettings: [
+                .define("OPENSSL_NO_SOCK", .when(platforms: [.wasi])),
                 .define("_GNU_SOURCE"),
                 .define("_POSIX_C_SOURCE", to: "200112L"),
                 .define("_DARWIN_C_SOURCE"),
@@ -100,6 +101,7 @@ let package = Package(
                 .define("NOCRYPT", .when(platforms: [.windows])),
             ],
             cxxSettings: [
+                .define("OPENSSL_NO_SOCK", .when(platforms: [.wasi])),
                 .define("_WINSOCKAPI_", .when(platforms: [.windows])),
                 .define("NOMINMAX", .when(platforms: [.windows])),
                 .define("NOCRYPT", .when(platforms: [.windows])),
