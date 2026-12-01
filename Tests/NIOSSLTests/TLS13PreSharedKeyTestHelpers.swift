@@ -167,6 +167,8 @@ protocol PreSharedKeyCallbackResponse: Sendable {
 
 extension NIOTLS13PreSharedKeyClientResponse: PreSharedKeyCallbackResponse {}
 
+extension NIOTLS13PreSharedKeyServerResponse: PreSharedKeyCallbackResponse {}
+
 /// Records the invocations of a PSK callback, and completes each one with the same result.
 final class CallbackRecorder<Context: Sendable, Response: PreSharedKeyCallbackResponse>: Sendable {
     private let _invocations = NIOLockedValueBox<[Context]>([])
@@ -195,6 +197,10 @@ final class CallbackRecorder<Context: Sendable, Response: PreSharedKeyCallbackRe
 typealias ClientCallbackRecorder = CallbackRecorder<
     NIOTLS13PreSharedKeyClientContext, NIOTLS13PreSharedKeyClientResponse
 >
+typealias ServerCallbackRecorder = CallbackRecorder<
+    NIOTLS13PreSharedKeyServerContext, NIOTLS13PreSharedKeyServerResponse
+>
+
 final class DeferredCallback<Context: Sendable, Response: PreSharedKeyCallbackResponse>: Sendable {
     private let promise = NIOLockedValueBox<EventLoopPromise<Response>?>(nil)
 
@@ -212,6 +218,10 @@ final class DeferredCallback<Context: Sendable, Response: PreSharedKeyCallbackRe
 typealias DeferredClientCallback = DeferredCallback<
     NIOTLS13PreSharedKeyClientContext, NIOTLS13PreSharedKeyClientResponse
 >
+typealias DeferredServerCallback = DeferredCallback<
+    NIOTLS13PreSharedKeyServerContext, NIOTLS13PreSharedKeyServerResponse
+>
+
 /// Swallows and records errors, so that a handshake failure on one side doesn't stop the test.
 ///
 /// It also records the pre-shared key identity the TLS handler reports when each error is caught, as a failed
@@ -383,6 +393,13 @@ func certificateServerConfiguration(maximumTLSVersion: TLSVersion? = nil) -> TLS
     return configuration
 }
 
+func certificateClientConfiguration(maximumTLSVersion: TLSVersion? = nil) -> TLSConfiguration {
+    var configuration = TLSConfiguration.makeClientConfiguration()
+    configuration.trustRoots = .certificates([pskTestCertAndKey.0])
+    configuration.maximumTLSVersion = maximumTLSVersion
+    return configuration
+}
+
 /// The servers that look up pre-shared keys, for tests that expect the same behaviour from each.
 enum PreSharedKeyServer: CaseIterable {
     case preSharedKeyOnly
@@ -525,6 +542,19 @@ func assertHandshakeFailed(
     }
 }
 
+func assertDataExchange(
+    _ handshake: InMemoryHandshake,
+    sourceLocation: SourceLocation = #_sourceLocation
+) throws {
+    handshake.b2b.client.writeAndFlush(ByteBuffer(string: "ping"), promise: nil)
+    handshake.b2b.server.writeAndFlush(ByteBuffer(string: "pong"), promise: nil)
+    handshake.interact()
+    let serverReceived = try handshake.b2b.server.readInbound(as: ByteBuffer.self)
+    let clientReceived = try handshake.b2b.client.readInbound(as: ByteBuffer.self)
+    #expect(serverReceived == ByteBuffer(string: "ping"), sourceLocation: sourceLocation)
+    #expect(clientReceived == ByteBuffer(string: "pong"), sourceLocation: sourceLocation)
+}
+
 /// Asserts that the client completed a handshake authenticated by the pre-shared key with `identity`.
 ///
 /// This only checks the identity the client reports, so the server may be one that doesn't report identities.
@@ -543,4 +573,90 @@ func assertClientPSKHandshake(
     #expect(outcomes.server.tlsVersion == .tlsv13, sourceLocation: sourceLocation)
     #expect(outcomes.client.peerCertificate == nil, sourceLocation: sourceLocation)
     #expect(outcomes.server.peerCertificate == nil, sourceLocation: sourceLocation)
+}
+
+struct MalformedClientHello: Error {}
+
+/// Rewrites the extensions of a ClientHello carried in a single TLS record, fixing up all the lengths.
+func rewritingClientHelloExtensions(
+    _ record: ByteBuffer,
+    _ transform: (inout [ClientHelloExtension]) -> Void
+) throws -> ByteBuffer {
+    var record = record
+    guard let (contentType, recordVersion, _) = record.readMultipleIntegers(as: (UInt8, UInt16, UInt16).self),
+        let (messageType, lengthHigh, lengthLow) = record.readMultipleIntegers(as: (UInt8, UInt8, UInt16).self),
+        var body = record.readSlice(length: Int(lengthHigh) << 16 | Int(lengthLow)),
+        contentType == 22 && messageType == 1 && record.readableBytes == 0
+    else {
+        throw MalformedClientHello()
+    }
+
+    // legacy_version, random, legacy_session_id, cipher_suites, and legacy_compression_methods are unchanged.
+    let original = body
+    guard body.readSlice(length: 2 + 32) != nil,
+        body.readLengthPrefixedSlice(as: UInt8.self) != nil,
+        body.readLengthPrefixedSlice(as: UInt16.self) != nil,
+        body.readLengthPrefixedSlice(as: UInt8.self) != nil,
+        var prefix = original.getSlice(at: original.readerIndex, length: body.readerIndex - original.readerIndex),
+        var extensionsBuffer = body.readLengthPrefixedSlice(as: UInt16.self),
+        body.readableBytes == 0
+    else {
+        throw MalformedClientHello()
+    }
+
+    var extensions: [ClientHelloExtension] = []
+    while extensionsBuffer.readableBytes > 0 {
+        guard let type = extensionsBuffer.readInteger(as: UInt16.self),
+            let extensionBody = extensionsBuffer.readLengthPrefixedSlice(as: UInt16.self)
+        else {
+            throw MalformedClientHello()
+        }
+        extensions.append(ClientHelloExtension(type: type, body: Array(extensionBody.readableBytesView)))
+    }
+
+    transform(&extensions)
+
+    var newExtensions = ByteBuffer()
+    for clientHelloExtension in extensions {
+        newExtensions.writeInteger(clientHelloExtension.type)
+        newExtensions.writeInteger(UInt16(clientHelloExtension.body.count))
+        newExtensions.writeBytes(clientHelloExtension.body)
+    }
+    prefix.writeInteger(UInt16(newExtensions.readableBytes))
+    prefix.writeBuffer(&newExtensions)
+
+    var result = ByteBuffer()
+    result.writeInteger(contentType)
+    result.writeInteger(recordVersion)
+    result.writeInteger(UInt16(4 + prefix.readableBytes))
+    result.writeInteger(messageType)
+    result.writeInteger(UInt8(prefix.readableBytes >> 16))
+    result.writeInteger(UInt16(prefix.readableBytes & 0xFFFF))
+    result.writeBuffer(&prefix)
+    return result
+}
+
+func connectRewritingClientHello(
+    _ handshake: InMemoryHandshake,
+    _ transform: (inout [ClientHelloExtension]) -> Void
+) throws {
+    try handshake.activate()
+    let outbound = try handshake.b2b.client.readOutbound(as: IOData.self)
+    guard case .byteBuffer(let clientHello) = try #require(outbound) else {
+        throw MalformedClientHello()
+    }
+    try handshake.b2b.server.writeInbound(try rewritingClientHelloExtensions(clientHello, transform))
+    handshake.interact()
+}
+
+/// Asserts that both peers completed a handshake authenticated by the pre-shared key with `identity`.
+func assertPSKHandshake(
+    _ handshake: InMemoryHandshake,
+    identity: NIOTLS13PreSharedKey.Identity,
+    sourceLocation: SourceLocation = #_sourceLocation
+) {
+    assertClientPSKHandshake(handshake, identity: identity, sourceLocation: sourceLocation)
+    if let server = try? handshake.serverCompletion.outcome() {
+        #expect(server.preSharedKeyIdentity == identity, sourceLocation: sourceLocation)
+    }
 }
