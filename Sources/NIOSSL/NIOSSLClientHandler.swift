@@ -294,6 +294,9 @@ extension NIOSSLClientHandler {
     /// This must run before the handler's connection is created. The connection may hold a reference cycle that is
     /// only broken when the handler is removed from a pipeline, so creating a handler must not fail once it exists.
     internal static func validateBeforeCreatingConnection(context: NIOSSLContext, serverHostname: String?) throws {
+        if let roleError = context.tls13PreSharedKeySettings?.roleError(for: .client) {
+            throw roleError
+        }
         try serverHostname?.validateSNIServerName()
     }
 }

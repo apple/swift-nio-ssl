@@ -138,8 +138,9 @@ public struct NIOSSLClientTLSProvider<Bootstrap: NIOClientTCPBootstrapProtocol>:
     /// Enable TLS on the bootstrap. This is not a function you will typically call as a user, it is called by
     /// `NIOClientTCPBootstrap`.
     public func enableTLS(_ bootstrap: Bootstrap) -> Bootstrap {
-        // NIOSSLClientHandler.init only throws because of `malloc` error and invalid SNI hostnames. We want to crash
-        // on malloc error and we pre-checked the SNI hostname in `init` so that should be impossible here.
+        // NIOSSLClientHandler.init only throws because of `malloc` error, invalid SNI hostnames, and contexts with
+        // server-side TLS 1.3 pre-shared key settings. We want to crash on malloc error, and we pre-checked the
+        // others in `init`, so they should be impossible here.
         bootstrap.protocolHandlers {
             [context, serverHostname, customVerificationCallback, additionalPeerCertificateVerificationCallback] in
             [

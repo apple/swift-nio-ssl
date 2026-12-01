@@ -1274,9 +1274,35 @@ extension TLSConfiguration {
         /// The callback servers use to look up pre-shared keys. `nil` if the configuration can't be used by servers.
         internal var serverCallback: NIOTLS13PreSharedKeyServerCallback?
 
+        /// An error explaining why connections in the given role can't use these settings, if they can't.
+        ///
+        /// A connection without a callback for its role would have no pre-shared keys, and could end up accepting a
+        /// certificate handshake the policy doesn't allow, so it must not handshake at all.
+        internal func roleError(for role: SSLConnection.ConnectionRole) -> NIOSSLExtraError? {
+            switch role {
+            case .client where self.clientCallback == nil:
+                return .invalidTLS13PreSharedKeyConfiguration(
+                    reason: "tls13PreSharedKeyServerCallback is set without tls13PreSharedKeyClientCallback, so the "
+                        + "context can't be used by clients"
+                )
+            case .server where self.serverCallback == nil:
+                return .invalidTLS13PreSharedKeyConfiguration(
+                    reason: "tls13PreSharedKeyClientCallback is set without tls13PreSharedKeyServerCallback, so the "
+                        + "context can't be used by servers"
+                )
+            case .client, .server:
+                return nil
+            }
+        }
+
         /// Whether every handshake must be authenticated with a TLS 1.3 pre-shared key.
         internal var requiresPreSharedKey: Bool {
             !self.policy.allowsCertificates
+        }
+
+        // Whether this configuration represents a client that requires the server to present a TLS 1.3 pre-shared key.
+        internal var isPreSharedKeyOnlyClient: Bool {
+            self.clientCallback != nil && self.requiresPreSharedKey
         }
     }
 

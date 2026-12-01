@@ -57,6 +57,9 @@ internal final class SSLConnection {
     internal var customContextManager: CustomContextManager?
     internal var currentOverride: NIOSSLContextConfigurationOverride?
 
+    /// The TLS 1.3 pre-shared key state. Managed by the extension in TLS13PreSharedKeyStateMachine.swift.
+    internal var tls13PreSharedKeys: TLS13PreSharedKeyStateMachine = .disabled
+
     /// Whether certificate hostnames should be validated.
     var validateHostnames: Bool {
         if case .fullVerification = parentContext.configuration.certificateVerification {
@@ -94,6 +97,10 @@ internal final class SSLConnection {
     func setConnectState() {
         SSL_set_connect_state(ssl)
         self.role = .client
+        self.tls13PreSharedKeys = TLS13PreSharedKeyStateMachine(
+            settings: self.parentContext.tls13PreSharedKeySettings,
+            role: .client
+        )
     }
 
     func setAllocator(_ allocator: ByteBufferAllocator, maximumPreservedOutboundBufferCapacity: Int) {
@@ -588,5 +595,22 @@ extension SSLConnection {
         }
 
         return Unmanaged<SSLConnection>.fromOpaque(connectionPointer).takeUnretainedValue()
+    }
+}
+
+// MARK: TLS 1.3 pre-shared keys
+
+extension SSLConnection {
+    /// Adds a TLS 1.3 pre-shared key credential to this connection. BoringSSL takes its own reference to it.
+    func add(_ credential: TLS13PreSharedKeyCredential) throws {
+        try credential.add(toConnection: self.ssl)
+    }
+
+    /// Calls `body` with the credential BoringSSL selected for the handshake.
+    ///
+    /// The selected credential is only available while the handshake is in progress, such as during the
+    /// `SSL_CB_HANDSHAKE_DONE` info callback.
+    func withSelectedCredential<Result>(_ body: (borrowing SelectedCredential) throws -> Result) rethrows -> Result {
+        try body(SelectedCredential(borrowing: SSL_get0_selected_credential(self.ssl)))
     }
 }

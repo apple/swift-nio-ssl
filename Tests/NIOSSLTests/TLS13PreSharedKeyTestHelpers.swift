@@ -12,7 +12,11 @@
 //
 //===----------------------------------------------------------------------===//
 
+@_implementationOnly import CNIOBoringSSL
+import NIOConcurrencyHelpers
 import NIOCore
+import NIOEmbedded
+import NIOTLS
 import Testing
 
 @testable import NIOSSL
@@ -127,6 +131,19 @@ func pskServerConfiguration(_ callback: @escaping NIOTLS13PreSharedKeyServerCall
     TLSConfiguration.makeTLS13PreSharedKeyServerConfiguration(preSharedKeyCallback: callback)
 }
 
+func mixedServerConfiguration(
+    _ callback: @escaping NIOTLS13PreSharedKeyServerCallback,
+    certificateAndKey: (NIOSSLCertificate, NIOSSLPrivateKey) = pskTestCertAndKey
+) -> TLSConfiguration {
+    var configuration = TLSConfiguration.makeServerConfiguration(
+        certificateChain: [.certificate(certificateAndKey.0)],
+        privateKey: .privateKey(certificateAndKey.1)
+    )
+    configuration.tls13PreSharedKeyServerCallback = callback
+    configuration.tls13PreSharedKeyPolicy = .preSharedKeyOrCertificate
+    return configuration
+}
+
 func assertInvalidConfiguration(
     _ configuration: TLSConfiguration,
     containing text: String,
@@ -141,4 +158,389 @@ func assertInvalidConfiguration(
     if let error {
         #expect(String(describing: error).contains(text), "\(error)", sourceLocation: sourceLocation)
     }
+}
+
+/// The response to a PSK callback, which the callback helpers below create from a list of keys.
+protocol PreSharedKeyCallbackResponse: Sendable {
+    init(preSharedKeys: [NIOTLS13PreSharedKey])
+}
+
+extension NIOTLS13PreSharedKeyClientResponse: PreSharedKeyCallbackResponse {}
+
+/// Records the invocations of a PSK callback, and completes each one with the same result.
+final class CallbackRecorder<Context: Sendable, Response: PreSharedKeyCallbackResponse>: Sendable {
+    private let _invocations = NIOLockedValueBox<[Context]>([])
+    private let result: Result<Response, TestCallbackError>
+
+    var invocations: [Context] {
+        self._invocations.withLockedValue { $0 }
+    }
+
+    init(returning keys: [NIOTLS13PreSharedKey]) {
+        self.result = .success(Response(preSharedKeys: keys))
+    }
+
+    init(failing error: TestCallbackError) {
+        self.result = .failure(error)
+    }
+
+    var callback: @Sendable (Context, EventLoopPromise<Response>) -> Void {
+        { context, promise in
+            self._invocations.withLockedValue { $0.append(context) }
+            promise.completeWith(self.result.mapError { $0 as any Error })
+        }
+    }
+}
+
+typealias ClientCallbackRecorder = CallbackRecorder<
+    NIOTLS13PreSharedKeyClientContext, NIOTLS13PreSharedKeyClientResponse
+>
+final class DeferredCallback<Context: Sendable, Response: PreSharedKeyCallbackResponse>: Sendable {
+    private let promise = NIOLockedValueBox<EventLoopPromise<Response>?>(nil)
+
+    var pendingPromise: EventLoopPromise<Response>? {
+        self.promise.withLockedValue { $0 }
+    }
+
+    var callback: @Sendable (Context, EventLoopPromise<Response>) -> Void {
+        { _, promise in
+            self.promise.withLockedValue { $0 = promise }
+        }
+    }
+}
+
+typealias DeferredClientCallback = DeferredCallback<
+    NIOTLS13PreSharedKeyClientContext, NIOTLS13PreSharedKeyClientResponse
+>
+/// Swallows and records errors, so that a handshake failure on one side doesn't stop the test.
+///
+/// It also records the pre-shared key identity the TLS handler reports when each error is caught, as a failed
+/// handshake must never report one.
+final class ErrorRecorder: ChannelInboundHandler {
+    typealias InboundIn = Any
+    private(set) var errors: [any Error] = []
+    private(set) var identitiesWhenErrorsWereCaught: [Result<NIOTLS13PreSharedKey.Identity?, any Error>] = []
+
+    func errorCaught(context: ChannelHandlerContext, error: any Error) {
+        self.errors.append(error)
+        self.identitiesWhenErrorsWereCaught.append(
+            Result { try context.pipeline.syncOperations.nioSSL_tls13PreSharedKeyIdentity() }
+        )
+    }
+
+    var text: String {
+        self.errors.map { String(describing: $0) }.joined(separator: "\n")
+    }
+}
+
+/// Unlike the shared `WaitForHandshakeHandler`, this fails the promise on any error, not just handshake failures,
+/// and when the channel closes, so a failed connection can't leave a test waiting forever.
+final class HandshakeResultHandler: ChannelInboundHandler, Sendable {
+    typealias InboundIn = Any
+    private let promise: EventLoopPromise<Void>
+
+    init(promise: EventLoopPromise<Void>) {
+        self.promise = promise
+    }
+
+    func userInboundEventTriggered(context: ChannelHandlerContext, event: Any) {
+        if let event = event as? TLSUserEvent, case .handshakeCompleted = event {
+            self.promise.succeed(())
+        }
+        context.fireUserInboundEventTriggered(event)
+    }
+
+    func errorCaught(context: ChannelHandlerContext, error: any Error) {
+        self.promise.fail(error)
+        context.fireErrorCaught(error)
+    }
+
+    func channelInactive(context: ChannelHandlerContext) {
+        self.promise.fail(ChannelError.alreadyClosed)
+        context.fireChannelInactive()
+    }
+}
+
+/// Records the state of the connection when the handshake completes.
+///
+/// This is captured when the handshake completes, as the TLS handler is removed from the pipeline when the
+/// channel closes. Errors reading the state are recorded too, so that assertions can't pass vacuously.
+final class HandshakeOutcomeRecorder: ChannelInboundHandler {
+    typealias InboundIn = Any
+
+    struct Outcome {
+        var preSharedKeyIdentity: NIOTLS13PreSharedKey.Identity?
+        var peerCertificate: NIOSSLCertificate?
+        var tlsVersion: TLSVersion?
+    }
+
+    struct HandshakeNotCompleted: Error {}
+
+    private var result: Result<Outcome, any Error>?
+
+    var handshakeSucceeded: Bool {
+        self.result != nil
+    }
+
+    func outcome() throws -> Outcome {
+        guard let result = self.result else {
+            throw HandshakeNotCompleted()
+        }
+        return try result.get()
+    }
+
+    func userInboundEventTriggered(context: ChannelHandlerContext, event: Any) {
+        if let event = event as? TLSUserEvent, case .handshakeCompleted = event {
+            let operations = context.pipeline.syncOperations
+            self.result = Result {
+                Outcome(
+                    preSharedKeyIdentity: try operations.nioSSL_tls13PreSharedKeyIdentity(),
+                    peerCertificate: try operations.nioSSL_peerCertificate(),
+                    tlsVersion: try operations.nioSSL_tlsVersion()
+                )
+            }
+        }
+        context.fireUserInboundEventTriggered(event)
+    }
+}
+
+final class InMemoryHandshake {
+    let b2b = BackToBackEmbeddedChannel()
+    let clientErrors = ErrorRecorder()
+    let serverErrors = ErrorRecorder()
+    let clientCompletion = HandshakeOutcomeRecorder()
+    let serverCompletion = HandshakeOutcomeRecorder()
+
+    init(clientHandler: NIOSSLClientHandler, serverHandler: NIOSSLServerHandler) throws {
+        try self.b2b.client.pipeline.syncOperations.addHandlers([
+            clientHandler, self.clientCompletion, self.clientErrors,
+        ])
+        try self.b2b.server.pipeline.syncOperations.addHandlers([
+            serverHandler, self.serverCompletion, self.serverErrors,
+        ])
+    }
+
+    convenience init(
+        client: NIOSSLContext,
+        server: NIOSSLContext,
+        serverHostname: String? = "localhost"
+    ) throws {
+        try self.init(
+            clientHandler: try NIOSSLClientHandler(context: client, serverHostname: serverHostname),
+            serverHandler: NIOSSLServerHandler(context: server)
+        )
+    }
+
+    convenience init(
+        client: TLSConfiguration,
+        server: TLSConfiguration,
+        serverHostname: String? = "localhost"
+    ) throws {
+        try self.init(
+            client: try NIOSSLContext(configuration: client),
+            server: try NIOSSLContext(configuration: server),
+            serverHostname: serverHostname
+        )
+    }
+
+    func connect() throws {
+        try self.activate()
+        self.interact()
+    }
+
+    /// Connects the client and server, without exchanging any data.
+    func activate() throws {
+        let address = try SocketAddress(unixDomainSocketPath: "/tmp/psk-tests")
+        _ = self.b2b.client.connect(to: address)
+        self.b2b.server.pipeline.fireChannelActive()
+        self.b2b.run()
+    }
+
+    func interact() {
+        var workToDo = true
+        while workToDo {
+            workToDo = false
+            self.b2b.run()
+
+            if let clientDatum = try? self.b2b.client.readOutbound(as: IOData.self) {
+                _ = try? self.b2b.server.writeInbound(clientDatum)
+                workToDo = true
+            }
+            if let serverDatum = try? self.b2b.server.readOutbound(as: IOData.self) {
+                _ = try? self.b2b.client.writeInbound(serverDatum)
+                workToDo = true
+            }
+        }
+    }
+}
+
+func certificateServerConfiguration(maximumTLSVersion: TLSVersion? = nil) -> TLSConfiguration {
+    var configuration = TLSConfiguration.makeServerConfiguration(
+        certificateChain: [.certificate(pskTestCertAndKey.0)],
+        privateKey: .privateKey(pskTestCertAndKey.1)
+    )
+    configuration.maximumTLSVersion = maximumTLSVersion
+    return configuration
+}
+
+/// The servers that look up pre-shared keys, for tests that expect the same behaviour from each.
+enum PreSharedKeyServer: CaseIterable {
+    case preSharedKeyOnly
+    case mixed
+
+    func configuration(_ callback: @escaping NIOTLS13PreSharedKeyServerCallback) -> TLSConfiguration {
+        switch self {
+        case .preSharedKeyOnly:
+            return pskServerConfiguration(callback)
+        case .mixed:
+            return mixedServerConfiguration(callback)
+        }
+    }
+}
+
+extension InMemoryHandshake {
+    convenience init(
+        client: TLSConfiguration,
+        server: NIOSSLContext,
+        serverHostname: String? = "localhost"
+    ) throws {
+        try self.init(client: try NIOSSLContext(configuration: client), server: server, serverHostname: serverHostname)
+    }
+}
+
+struct BoringSSLCredentialError: Error {}
+
+/// A server that only knows `keys` because they were added straight to its BoringSSL context.
+///
+/// Testing clients against this server, rather than against NIOSSL servers, catches mistakes that NIOSSL clients and
+/// servers would share, such as using the wrong digest for a hash function.
+func boringSSLPreSharedKeyServerContext(_ keys: [NIOTLS13PreSharedKey]) throws -> NIOSSLContext {
+    var configuration = TLSConfiguration.makePreSharedKeyConfiguration()
+    configuration.minimumTLSVersion = .tlsv13
+    let context = try NIOSSLContext(configuration: configuration)
+    for key in keys {
+        let digest: OpaquePointer?
+        switch key.hashFunction {
+        case .sha256:
+            digest = EVP_sha256()
+        case .sha384:
+            digest = EVP_sha384()
+        default:
+            preconditionFailure("Unknown hash function \(key.hashFunction)")
+        }
+        let keyBytes = Array(key.key)
+        let added = keyBytes.withUnsafeBufferPointer { keyPointer in
+            key.identity.externalIdentity.withUnsafeBufferPointer { identityPointer in
+                key.identity.context.withUnsafeBufferPointer { contextPointer in
+                    guard
+                        let credential = SSL_CREDENTIAL_new_pre_shared_key(
+                            keyPointer.baseAddress,
+                            keyPointer.count,
+                            identityPointer.baseAddress,
+                            identityPointer.count,
+                            digest,
+                            contextPointer.baseAddress,
+                            contextPointer.count
+                        )
+                    else {
+                        return CInt(0)
+                    }
+                    defer { SSL_CREDENTIAL_free(credential) }
+                    return context._testOnly_withUnsafeSSLContext { SSL_CTX_add1_credential($0, credential) }
+                }
+            }
+        }
+        guard added == 1 else {
+            throw BoringSSLCredentialError()
+        }
+    }
+    return context
+}
+
+func outcomes(
+    _ handshake: InMemoryHandshake,
+    sourceLocation: SourceLocation
+) -> (client: HandshakeOutcomeRecorder.Outcome, server: HandshakeOutcomeRecorder.Outcome)? {
+    do {
+        return (try handshake.clientCompletion.outcome(), try handshake.serverCompletion.outcome())
+    } catch {
+        Issue.record(
+            error,
+            Comment(
+                rawValue: "handshake outcome unavailable\nclient: \(handshake.clientErrors.text)\n"
+                    + "server: \(handshake.serverErrors.text)"
+            ),
+            sourceLocation: sourceLocation
+        )
+        return nil
+    }
+}
+
+func assertCertificateHandshake(
+    _ handshake: InMemoryHandshake,
+    sourceLocation: SourceLocation = #_sourceLocation
+) {
+    #expect(handshake.clientErrors.errors.isEmpty, "\(handshake.clientErrors.text)", sourceLocation: sourceLocation)
+    #expect(handshake.serverErrors.errors.isEmpty, "\(handshake.serverErrors.text)", sourceLocation: sourceLocation)
+    guard let outcomes = outcomes(handshake, sourceLocation: sourceLocation) else {
+        return
+    }
+    #expect(outcomes.client.preSharedKeyIdentity == nil, sourceLocation: sourceLocation)
+    #expect(outcomes.server.preSharedKeyIdentity == nil, sourceLocation: sourceLocation)
+    #expect(outcomes.client.tlsVersion == .tlsv13, sourceLocation: sourceLocation)
+    #expect(outcomes.client.peerCertificate == pskTestCertAndKey.0, sourceLocation: sourceLocation)
+}
+
+func assertHandshakeFailed(
+    _ handshake: InMemoryHandshake,
+    client clientText: String,
+    server serverText: String,
+    sourceLocation: SourceLocation = #_sourceLocation
+) {
+    #expect(!handshake.clientCompletion.handshakeSucceeded, sourceLocation: sourceLocation)
+    #expect(!handshake.serverCompletion.handshakeSucceeded, sourceLocation: sourceLocation)
+    #expect(
+        handshake.clientErrors.text.contains(clientText),
+        "client errors did not contain \(clientText): \(handshake.clientErrors.text)",
+        sourceLocation: sourceLocation
+    )
+    #expect(
+        handshake.serverErrors.text.contains(serverText),
+        "server errors did not contain \(serverText): \(handshake.serverErrors.text)",
+        sourceLocation: sourceLocation
+    )
+    for (side, errors) in [("client", handshake.clientErrors), ("server", handshake.serverErrors)] {
+        for identity in errors.identitiesWhenErrorsWereCaught {
+            switch identity {
+            case .success(let identity):
+                #expect(
+                    identity == nil,
+                    "\(side) reported an identity for a failed handshake",
+                    sourceLocation: sourceLocation
+                )
+            case .failure(let error):
+                Issue.record(error, "\(side) couldn't report its identity", sourceLocation: sourceLocation)
+            }
+        }
+    }
+}
+
+/// Asserts that the client completed a handshake authenticated by the pre-shared key with `identity`.
+///
+/// This only checks the identity the client reports, so the server may be one that doesn't report identities.
+func assertClientPSKHandshake(
+    _ handshake: InMemoryHandshake,
+    identity: NIOTLS13PreSharedKey.Identity,
+    sourceLocation: SourceLocation = #_sourceLocation
+) {
+    #expect(handshake.clientErrors.errors.isEmpty, "\(handshake.clientErrors.text)", sourceLocation: sourceLocation)
+    #expect(handshake.serverErrors.errors.isEmpty, "\(handshake.serverErrors.text)", sourceLocation: sourceLocation)
+    guard let outcomes = outcomes(handshake, sourceLocation: sourceLocation) else {
+        return
+    }
+    #expect(outcomes.client.preSharedKeyIdentity == identity, sourceLocation: sourceLocation)
+    #expect(outcomes.client.tlsVersion == .tlsv13, sourceLocation: sourceLocation)
+    #expect(outcomes.server.tlsVersion == .tlsv13, sourceLocation: sourceLocation)
+    #expect(outcomes.client.peerCertificate == nil, sourceLocation: sourceLocation)
+    #expect(outcomes.server.peerCertificate == nil, sourceLocation: sourceLocation)
 }
