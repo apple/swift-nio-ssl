@@ -79,6 +79,20 @@ class ClientSNITests: XCTestCase {
         try assertSniResult(sniField: nil, expectedResult: .fallback)
     }
 
+    func testRejectedHostnameDoesNotLeakContext() throws {
+        // On Apple platforms, with the default trust roots, a connection holds a reference cycle that is only
+        // broken when its handler leaves a pipeline. Rejecting the handler must not leave one behind.
+        weak var weakContext: NIOSSLContext?
+        try {
+            let context = try NIOSSLContext(configuration: .makeClientConfiguration())
+            weakContext = context
+            XCTAssertThrowsError(try NIOSSLClientHandler(context: context, serverHostname: "192.168.0.1")) { error in
+                XCTAssertEqual(.cannotUseIPAddressInSNI, error as? NIOSSLExtraError)
+            }
+        }()
+        XCTAssertNil(weakContext)
+    }
+
     func testSNIIsRejectedForIPv4Addresses() throws {
         let context = try configuredSSLContext()
 
