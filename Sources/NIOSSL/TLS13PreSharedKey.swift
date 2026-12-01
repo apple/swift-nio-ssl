@@ -32,7 +32,7 @@ import NIOCore
 /// > using a pre-shared key exposes ``key`` to offline brute-force attacks. ``key`` must therefore be a
 /// > high-entropy secret value, such as 32 bytes from a cryptographically secure random number generator.
 /// > Passwords or short PINs are not safe to use as a ``key``.
-internal struct NIOTLS13PreSharedKey: Sendable {
+public struct NIOTLS13PreSharedKey: Sendable {
     /// The identity of a TLS 1.3 external pre-shared key.
     ///
     /// The identity is made up of an external identity and an optional context, as defined in RFC 9258.
@@ -181,7 +181,7 @@ extension NIOTLS13PreSharedKey: CustomStringConvertible, CustomDebugStringConver
 ///
 /// Certificate settings, such as ``TLSConfiguration/certificateVerification``, only apply to certificate handshakes.
 /// In particular, a server that requires client certificates doesn't request one in a pre-shared key handshake.
-internal struct NIOTLS13PreSharedKeyPolicy: Sendable, Hashable, CustomStringConvertible {
+public struct NIOTLS13PreSharedKeyPolicy: Sendable, Hashable, CustomStringConvertible {
     fileprivate enum Backing: Sendable, Hashable {
         case preSharedKeyOnly
         case preSharedKeyOrCertificate
@@ -222,7 +222,7 @@ internal struct NIOTLS13PreSharedKeyPolicy: Sendable, Hashable, CustomStringConv
 }
 
 /// The information passed to a ``NIOTLS13PreSharedKeyClientCallback``.
-internal struct NIOTLS13PreSharedKeyClientContext: Sendable, Hashable {
+public struct NIOTLS13PreSharedKeyClientContext: Sendable, Hashable {
     /// The hostname of the server, as passed to ``NIOSSLClientHandler``, if any.
     ///
     /// This is the name the client sends in the Server Name Indication (SNI) extension.
@@ -235,7 +235,7 @@ internal struct NIOTLS13PreSharedKeyClientContext: Sendable, Hashable {
 }
 
 /// The result of a ``NIOTLS13PreSharedKeyClientCallback``.
-internal struct NIOTLS13PreSharedKeyClientResponse: Sendable, Hashable {
+public struct NIOTLS13PreSharedKeyClientResponse: Sendable, Hashable {
     /// The pre-shared keys to offer to the server, in order of preference.
     public var preSharedKeys: [NIOTLS13PreSharedKey]
 
@@ -266,11 +266,11 @@ internal struct NIOTLS13PreSharedKeyClientResponse: Sendable, Hashable {
 ///
 /// If the promise is failed, the connection fails without sending a ClientHello, and the error is fired through the
 /// channel pipeline.
-internal typealias NIOTLS13PreSharedKeyClientCallback =
+public typealias NIOTLS13PreSharedKeyClientCallback =
     @Sendable (NIOTLS13PreSharedKeyClientContext, EventLoopPromise<NIOTLS13PreSharedKeyClientResponse>) -> Void
 
 /// The information passed to a ``NIOTLS13PreSharedKeyServerCallback``.
-internal struct NIOTLS13PreSharedKeyServerContext: Sendable, Hashable {
+public struct NIOTLS13PreSharedKeyServerContext: Sendable, Hashable {
     /// The pre-shared key identities offered by the client, de-duplicated, in the client's preference order.
     ///
     /// These values are entirely controlled by the client and are not authenticated until the handshake completes.
@@ -289,7 +289,7 @@ internal struct NIOTLS13PreSharedKeyServerContext: Sendable, Hashable {
 }
 
 /// The result of a ``NIOTLS13PreSharedKeyServerCallback``.
-internal struct NIOTLS13PreSharedKeyServerResponse: Sendable, Hashable {
+public struct NIOTLS13PreSharedKeyServerResponse: Sendable, Hashable {
     /// The pre-shared keys the server is willing to use for the connection, in order of preference.
     public var preSharedKeys: [NIOTLS13PreSharedKey]
 
@@ -320,7 +320,7 @@ internal struct NIOTLS13PreSharedKeyServerResponse: Sendable, Hashable {
 /// ``NIOTLS13PreSharedKeyPolicy/preSharedKeyOrCertificate`` perform a certificate handshake.
 ///
 /// If the promise is failed, the handshake fails and the error is fired through the channel pipeline.
-internal typealias NIOTLS13PreSharedKeyServerCallback =
+public typealias NIOTLS13PreSharedKeyServerCallback =
     @Sendable (NIOTLS13PreSharedKeyServerContext, EventLoopPromise<NIOTLS13PreSharedKeyServerResponse>) -> Void
 
 // MARK: - BoringSSL credential management

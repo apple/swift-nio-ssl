@@ -924,7 +924,7 @@ extension NIOSSLHandler {
     ///
     /// This variable **is not thread-safe**: you **must** call it from the correct event
     /// loop thread.
-    internal var tls13PreSharedKeyIdentity: NIOTLS13PreSharedKey.Identity? {
+    public var tls13PreSharedKeyIdentity: NIOTLS13PreSharedKey.Identity? {
         self.connection.negotiatedTLS13PreSharedKey
     }
 }
@@ -953,7 +953,7 @@ extension Channel {
 
     /// API to retrieve the identity of the TLS 1.3 pre-shared key that authenticated the connection.
     /// See ``NIOSSLHandler/tls13PreSharedKeyIdentity``.
-    internal func nioSSL_tls13PreSharedKeyIdentity() -> EventLoopFuture<NIOTLS13PreSharedKey.Identity?> {
+    public func nioSSL_tls13PreSharedKeyIdentity() -> EventLoopFuture<NIOTLS13PreSharedKey.Identity?> {
         self.pipeline.handler(type: NIOSSLHandler.self).map {
             $0.tls13PreSharedKeyIdentity
         }
@@ -981,7 +981,7 @@ extension ChannelPipeline.SynchronousOperations {
 
     /// API to retrieve the identity of the TLS 1.3 pre-shared key that authenticated the connection.
     /// See ``NIOSSLHandler/tls13PreSharedKeyIdentity``.
-    internal func nioSSL_tls13PreSharedKeyIdentity() throws -> NIOTLS13PreSharedKey.Identity? {
+    public func nioSSL_tls13PreSharedKeyIdentity() throws -> NIOTLS13PreSharedKey.Identity? {
         let handler = try self.handler(type: NIOSSLHandler.self)
         return handler.tls13PreSharedKeyIdentity
     }

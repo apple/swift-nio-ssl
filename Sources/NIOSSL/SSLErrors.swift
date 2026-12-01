@@ -248,13 +248,13 @@ extension NIOSSLExtraError {
     static let noForwardProgress = NIOSSLExtraError(baseError: .noForwardProgress, description: nil)
 
     /// A ``NIOTLS13PreSharedKey`` could not be created because its parameters are invalid.
-    internal static let invalidTLS13PreSharedKey = NIOSSLExtraError(
+    public static let invalidTLS13PreSharedKey = NIOSSLExtraError(
         baseError: .invalidTLS13PreSharedKey,
         description: nil
     )
 
     /// The TLS 1.3 pre-shared key settings of a ``TLSConfiguration`` conflict with other settings.
-    internal static let invalidTLS13PreSharedKeyConfiguration = NIOSSLExtraError(
+    public static let invalidTLS13PreSharedKeyConfiguration = NIOSSLExtraError(
         baseError: .invalidTLS13PreSharedKeyConfiguration,
         description: nil
     )
