@@ -43,6 +43,7 @@ add_library(NIOSSL
   "SwiftCrypto/RNG.swift"
   "SwiftCrypto/SafeCompare.swift"
   "SwiftCrypto/Zeroization.swift"
+  "TLS13PreSharedKey.swift"
   "TLSConfiguration.swift"
   "UniversalBootstrapSupport.swift"
   "UnsafeKeyAndChainTarget.swift"
