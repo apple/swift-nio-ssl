@@ -78,14 +78,14 @@ public final class NIOSSLClientHandler: NIOSSLHandler {
         serverHostname: String?,
         verificationCallback: NIOSSLVerificationCallback? = nil
     ) throws {
+        try NIOSSLClientHandler.validateBeforeCreatingConnection(context: context, serverHostname: serverHostname)
+
         guard let connection = context.createConnection() else {
             fatalError("Failed to create new connection in NIOSSLContext")
         }
 
         connection.setConnectState()
         if let serverHostname = serverHostname {
-            try serverHostname.validateSNIServerName()
-
             // IP addresses must not be provided in the SNI extension, so filter them.
             do {
                 try connection.setServerName(name: serverHostname)
@@ -256,14 +256,14 @@ public final class NIOSSLClientHandler: NIOSSLHandler {
         maxWriteSize: Int = defaultMaxWriteSize,
         configuration: Configuration = .init()
     ) throws {
+        try NIOSSLClientHandler.validateBeforeCreatingConnection(context: context, serverHostname: serverHostname)
+
         guard let connection = context.createConnection() else {
             fatalError("Failed to create new connection in NIOSSLContext")
         }
 
         connection.setConnectState()
         if let serverHostname = serverHostname {
-            try serverHostname.validateSNIServerName()
-
             // IP addresses must not be provided in the SNI extension, so filter them.
             do {
                 try connection.setServerName(name: serverHostname)
@@ -285,6 +285,16 @@ public final class NIOSSLClientHandler: NIOSSLHandler {
             maxWriteSize: maxWriteSize,
             configuration: configuration
         )
+    }
+}
+
+extension NIOSSLClientHandler {
+    /// Checks everything that can make creating a client handler fail.
+    ///
+    /// This must run before the handler's connection is created. The connection may hold a reference cycle that is
+    /// only broken when the handler is removed from a pipeline, so creating a handler must not fail once it exists.
+    internal static func validateBeforeCreatingConnection(context: NIOSSLContext, serverHostname: String?) throws {
+        try serverHostname?.validateSNIServerName()
     }
 }
 

@@ -68,9 +68,8 @@ public struct NIOSSLClientTLSProvider<Bootstrap: NIOClientTCPBootstrapProtocol>:
             @Sendable (NIOSSLCertificate, Channel) -> EventLoopFuture<Void>
         )? = nil
     ) throws {
-        try serverHostname.map {
-            try $0.validateSNIServerName()
-        }
+        // enableTLS(_:) creates NIOSSLClientHandlers with try!, so we must reject anything that would make that throw.
+        try NIOSSLClientHandler.validateBeforeCreatingConnection(context: context, serverHostname: serverHostname)
         self.context = context
         self.serverHostname = serverHostname
         self.customVerificationCallback = customVerificationCallback
