@@ -66,6 +66,14 @@ let strictConcurrencySettings: [SwiftSetting] = {
     return initialSettings
 }()
 
+// The Language Steering Group has promised that they won't break the APIs that currently exist under this
+// "experimental" feature flag without two subsequent releases. We assume they will respect that promise, so we enable
+// this here. For more, see:
+// https://forums.swift.org/t/experimental-support-for-lifetime-dependencies-in-swift-6-2-and-beyond/78638
+let lifetimesSettings: [SwiftSetting] = [
+    .enableExperimentalFeature("Lifetimes")
+]
+
 // swift-format-ignore: NoBlockComments
 let package = Package(
     name: "swift-nio-ssl",
@@ -119,7 +127,7 @@ let package = Package(
             ],
             exclude: includePrivacyManifest ? ["CMakeLists.txt"] : ["CMakeLists.txt", "PrivacyInfo.xcprivacy"],
             resources: includePrivacyManifest ? [.copy("PrivacyInfo.xcprivacy")] : [],
-            swiftSettings: strictConcurrencySettings
+            swiftSettings: strictConcurrencySettings + lifetimesSettings
         ),
         .executableTarget(
             name: "NIOTLSServer",

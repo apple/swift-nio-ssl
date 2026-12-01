@@ -15,6 +15,7 @@
 add_library(NIOSSL
   "AndroidCABundle.swift"
   "ByteBufferBIO.swift"
+  "ClientHello.swift"
   "CustomPrivateKey.swift"
   "FreeBSDCABundle.swift"
   "IdentityVerification.swift"
@@ -25,6 +26,7 @@ add_library(NIOSSL
   "NIOSSLServerHandler.swift"
   "ObjectIdentifier.swift"
   "PosixPort.swift"
+  "RawSpanCompatibility.swift"
   "SSLCallbacks.swift"
   "SSLCertificate.swift"
   "SSLCertificateExtensions.swift"
