@@ -101,6 +101,7 @@ extension [UInt8] {
 }
 
 let pskTestCertAndKey = generateSelfSignedCert()
+let pskTestUntrustedCertAndKey = generateSelfSignedCert()
 
 func bestEffortHashValue(_ configuration: TLSConfiguration) -> Int {
     var hasher = Hasher()
