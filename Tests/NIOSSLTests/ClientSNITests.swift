@@ -86,7 +86,9 @@ class ClientSNITests: XCTestCase {
         try {
             let context = try NIOSSLContext(configuration: .makeClientConfiguration())
             weakContext = context
-            XCTAssertThrowsError(try NIOSSLClientHandler(context: context, serverHostname: "192.168.0.1"))
+            XCTAssertThrowsError(try NIOSSLClientHandler(context: context, serverHostname: "192.168.0.1")) { error in
+                XCTAssertEqual(.cannotUseIPAddressInSNI, error as? NIOSSLExtraError)
+            }
         }()
         XCTAssertNil(weakContext)
     }
