@@ -12,6 +12,7 @@
 //
 //===----------------------------------------------------------------------===//
 
+@_implementationOnly import CNIOBoringSSL
 import NIOCore
 
 /// An external pre-shared key (PSK) for use with TLS 1.3.
@@ -321,3 +322,101 @@ internal struct NIOTLS13PreSharedKeyServerResponse: Sendable, Hashable {
 /// If the promise is failed, the handshake fails and the error is fired through the channel pipeline.
 internal typealias NIOTLS13PreSharedKeyServerCallback =
     @Sendable (NIOTLS13PreSharedKeyServerContext, EventLoopPromise<NIOTLS13PreSharedKeyServerResponse>) -> Void
+
+// MARK: - BoringSSL credential management
+
+/// Owns a BoringSSL `SSL_CREDENTIAL` representing a TLS 1.3 external pre-shared key.
+///
+/// The credential pointer never escapes this object. It is only used inside ``withUnsafeCredential(_:)``,
+/// which keeps this object (and therefore the credential) alive for as long as the pointer is in use.
+internal final class TLS13PreSharedKeyCredential {
+    private let credential: OpaquePointer
+
+    /// The identity of the pre-shared key this credential represents.
+    internal let identity: NIOTLS13PreSharedKey.Identity
+
+    internal init(_ preSharedKey: NIOTLS13PreSharedKey) throws {
+        let md: OpaquePointer?
+        switch preSharedKey.hashFunction.backing {
+        case .sha256:
+            md = EVP_sha256()
+        case .sha384:
+            md = EVP_sha384()
+        }
+
+        ERR_clear_error()
+        let credential = preSharedKey.key.withUnsafeBytes { key in
+            preSharedKey.identity.externalIdentity.withUnsafeBufferPointer { identity in
+                preSharedKey.identity.context.withUnsafeBufferPointer { context in
+                    SSL_CREDENTIAL_new_pre_shared_key(
+                        // The key storage is bound to UInt8.
+                        key.baseAddress?.assumingMemoryBound(to: UInt8.self),
+                        key.count,
+                        identity.baseAddress,
+                        identity.count,
+                        md,
+                        context.baseAddress,
+                        context.count
+                    )
+                }
+            }
+        }
+
+        guard let credential else {
+            throw BoringSSLError.unknownError(BoringSSLError.buildErrorStack())
+        }
+
+        self.credential = credential
+        self.identity = preSharedKey.identity
+    }
+
+    deinit {
+        SSL_CREDENTIAL_free(self.credential)
+    }
+
+    /// Calls `body` with the credential pointer, keeping this object alive until `body` returns.
+    ///
+    /// The pointer must not escape `body`.
+    private func withUnsafeCredential<Result>(_ body: (OpaquePointer) throws -> Result) rethrows -> Result {
+        try withExtendedLifetime(self) {
+            try body(self.credential)
+        }
+    }
+
+    /// Adds this credential to the credential list of an `SSL`.
+    ///
+    /// BoringSSL takes its own reference to the credential.
+    internal func add(toConnection ssl: OpaquePointer) throws {
+        try self.withUnsafeCredential { credential in
+            ERR_clear_error()
+            guard SSL_add1_credential(ssl, credential) == 1 else {
+                throw BoringSSLError.unknownError(BoringSSLError.buildErrorStack())
+            }
+        }
+    }
+
+    /// Whether this is the credential BoringSSL selected for the handshake.
+    ///
+    /// This compares by identity: as this object holds a reference to the credential, the address cannot be
+    /// reused while this object is alive.
+    internal func isSelected(_ selected: borrowing SelectedCredential) -> Bool {
+        let selectedCredential = selected.credential
+        return self.withUnsafeCredential { credential in
+            credential == selectedCredential
+        }
+    }
+}
+
+/// The credential BoringSSL selected for a handshake, if any, borrowed from the connection.
+///
+/// BoringSSL owns the selected credential, and only keeps track of it until the handshake completes. This type borrows
+/// it from the `SSL_CB_HANDSHAKE_DONE` info callback. It is non-copyable, it never exposes the pointer, and it can only
+/// be compared with a ``TLS13PreSharedKeyCredential``.
+internal struct SelectedCredential: ~Copyable {
+    fileprivate let credential: OpaquePointer?
+
+    /// Borrows the selected credential. It is not retained, so it must outlive this value.
+    init(borrowing credential: OpaquePointer?) {
+        self.credential = credential
+    }
+}
