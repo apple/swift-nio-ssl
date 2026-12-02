@@ -53,15 +53,6 @@ internal struct NIOTLS13PreSharedKey: Sendable {
             self.context = Array(context)
         }
 
-        /// Creates an identity from the UTF-8 encoding of a string.
-        ///
-        /// - parameters:
-        ///   - externalIdentity: The external identity of the pre-shared key, which will be UTF-8 encoded.
-        ///   - context: The RFC 9258 context of the pre-shared key. Defaults to empty.
-        public init(_ externalIdentity: String, context: some Sequence<UInt8> = []) {
-            self.init(externalIdentity: externalIdentity.utf8, context: context)
-        }
-
         /// The length of this identity once encoded as an RFC 9258 `ImportedIdentity`.
         ///
         /// That's a u16-prefixed external identity, a u16-prefixed context, a u16 target protocol, and a u16 target
@@ -242,11 +233,23 @@ internal struct NIOTLS13PreSharedKeyClientContext: Sendable, Hashable {
     }
 }
 
+/// The result of a ``NIOTLS13PreSharedKeyClientCallback``.
+internal struct NIOTLS13PreSharedKeyClientResponse: Sendable, Hashable {
+    /// The pre-shared keys to offer to the server, in order of preference.
+    public var preSharedKeys: [NIOTLS13PreSharedKey]
+
+    /// Creates a ``NIOTLS13PreSharedKeyClientResponse``.
+    public init(preSharedKeys: [NIOTLS13PreSharedKey]) {
+        self.preSharedKeys = preSharedKeys
+    }
+}
+
 /// A callback used by clients to choose the TLS 1.3 external pre-shared keys to offer to a server.
 ///
 /// The callback is invoked on the connection's event loop once per connection, before the ClientHello is sent. It must
-/// complete the promise with the pre-shared keys to offer, in order of preference. The promise may be completed
-/// asynchronously. The identities of the keys are sent in the clear, so only offer keys meant for this server.
+/// complete the promise with a ``NIOTLS13PreSharedKeyClientResponse`` holding the pre-shared keys to offer, in order of
+/// preference. The promise may be completed asynchronously. The identities of the keys are sent in the clear, so only
+/// offer keys meant for this server.
 ///
 /// Please be cautious with calling out from this callback. It is invoked on the event loop, while the
 /// ``NIOSSLClientHandler`` is starting the handshake, so it must not block or wait. To perform a slow lookup, leave
@@ -256,14 +259,14 @@ internal struct NIOTLS13PreSharedKeyClientContext: Sendable, Hashable {
 /// undefined behaviour. It is acceptable to leave the event loop context and then call into the ``NIOSSLHandler``, as
 /// this will not be re-entrant.
 ///
-/// Identities must be unique. If the promise is completed with no keys, clients using
+/// Identities must be unique. If the response holds no keys, clients using
 /// ``NIOTLS13PreSharedKeyPolicy/preSharedKeyOnly`` fail the connection without sending a ClientHello, while clients
 /// using ``NIOTLS13PreSharedKeyPolicy/preSharedKeyOrCertificate`` perform a certificate handshake.
 ///
 /// If the promise is failed, the connection fails without sending a ClientHello, and the error is fired through the
 /// channel pipeline.
 internal typealias NIOTLS13PreSharedKeyClientCallback =
-    @Sendable (NIOTLS13PreSharedKeyClientContext, EventLoopPromise<[NIOTLS13PreSharedKey]>) -> Void
+    @Sendable (NIOTLS13PreSharedKeyClientContext, EventLoopPromise<NIOTLS13PreSharedKeyClientResponse>) -> Void
 
 /// The information passed to a ``NIOTLS13PreSharedKeyServerCallback``.
 internal struct NIOTLS13PreSharedKeyServerContext: Sendable, Hashable {
@@ -284,12 +287,23 @@ internal struct NIOTLS13PreSharedKeyServerContext: Sendable, Hashable {
     }
 }
 
+/// The result of a ``NIOTLS13PreSharedKeyServerCallback``.
+internal struct NIOTLS13PreSharedKeyServerResponse: Sendable, Hashable {
+    /// The pre-shared keys the server is willing to use for the connection, in order of preference.
+    public var preSharedKeys: [NIOTLS13PreSharedKey]
+
+    /// Creates a ``NIOTLS13PreSharedKeyServerResponse``.
+    public init(preSharedKeys: [NIOTLS13PreSharedKey]) {
+        self.preSharedKeys = preSharedKeys
+    }
+}
+
 /// A callback used by servers to look up TLS 1.3 external pre-shared keys.
 ///
 /// The callback is invoked on the connection's event loop at most once per handshake, and only when the
 /// client offers TLS 1.3 and at least one TLS 1.3 external pre-shared key identity. It receives the offered
-/// identities, and must complete the promise with the pre-shared keys the server is willing to use for this
-/// connection. The promise may be completed asynchronously.
+/// identities, and must complete the promise with a ``NIOTLS13PreSharedKeyServerResponse`` holding the pre-shared keys
+/// the server is willing to use for this connection. The promise may be completed asynchronously.
 ///
 /// Please be cautious with calling out from this callback. It is invoked on the event loop, from within the
 /// TLS handshake, so it must not block or wait. To perform a slow lookup, leave the event loop and complete the
@@ -299,11 +313,11 @@ internal struct NIOTLS13PreSharedKeyServerContext: Sendable, Hashable {
 /// behaviour. It is acceptable to leave the event loop context and then call into the ``NIOSSLHandler``, as this
 /// will not be re-entrant.
 ///
-/// Identities must be unique. If the promise is completed with multiple matching keys, the first one in the returned
-/// array that matches an offered identity is used. Keys that do not match any offered identity are ignored. If no
-/// returned keys match, servers using ``NIOTLS13PreSharedKeyPolicy/preSharedKeyOnly`` fail the handshake, while
-/// servers using ``NIOTLS13PreSharedKeyPolicy/preSharedKeyOrCertificate`` perform a certificate handshake.
+/// Identities must be unique. If the response holds multiple keys that match offered identities, the first of them is
+/// used. Keys that do not match any offered identity are ignored. If no returned keys match, servers using
+/// ``NIOTLS13PreSharedKeyPolicy/preSharedKeyOnly`` fail the handshake, while servers using
+/// ``NIOTLS13PreSharedKeyPolicy/preSharedKeyOrCertificate`` perform a certificate handshake.
 ///
 /// If the promise is failed, the handshake fails and the error is fired through the channel pipeline.
 internal typealias NIOTLS13PreSharedKeyServerCallback =
-    @Sendable (NIOTLS13PreSharedKeyServerContext, EventLoopPromise<[NIOTLS13PreSharedKey]>) -> Void
+    @Sendable (NIOTLS13PreSharedKeyServerContext, EventLoopPromise<NIOTLS13PreSharedKeyServerResponse>) -> Void

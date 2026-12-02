@@ -29,7 +29,7 @@ func makePSK(
     hashFunction: NIOTLS13PreSharedKey.HashFunction = .sha256
 ) -> NIOTLS13PreSharedKey {
     try! NIOTLS13PreSharedKey(
-        identity: .init(identity, context: context),
+        identity: .init(externalIdentity: identity.utf8, context: context),
         key: key ?? randomKey(),
         hashFunction: hashFunction
     )

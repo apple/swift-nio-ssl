@@ -42,7 +42,7 @@ struct TLS13PreSharedKeyTests {
     @Test
     func testPreSharedKeyRejectsEmptyKey() {
         self.assertInvalidPreSharedKey(
-            try NIOTLS13PreSharedKey(identity: .init("id"), key: NIOSSLSecureBytes()),
+            try NIOTLS13PreSharedKey(identity: .init(externalIdentity: "id".utf8), key: NIOSSLSecureBytes()),
             containing: "the key must not be empty"
         )
     }
@@ -76,16 +76,9 @@ struct TLS13PreSharedKeyTests {
     }
 
     @Test
-    func testIdentityStringInitializerUsesUTF8() {
-        let identity = NIOTLS13PreSharedKey.Identity("héllo", context: [1, 2])
-        #expect(identity.externalIdentity == Array("héllo".utf8))
-        #expect(identity.context == [1, 2])
-    }
-
-    @Test
     func testDescriptionsRedactKey() throws {
         let keyByte: UInt8 = 0xA5
-        let identity = NIOTLS13PreSharedKey.Identity("id", context: [7])
+        let identity = NIOTLS13PreSharedKey.Identity(externalIdentity: "id".utf8, context: [7])
         for hashFunction in [NIOTLS13PreSharedKey.HashFunction.sha256, .sha384] {
             let key = try NIOTLS13PreSharedKey(
                 identity: identity,
