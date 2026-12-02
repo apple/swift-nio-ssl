@@ -80,6 +80,7 @@ let package = Package(
             name: "CNIOBoringSSL",
             exclude: ["CMakeLists.txt"],
             cSettings: [
+                .define("_BSD_SOURCE"),
                 .define("_GNU_SOURCE"),
                 .define("_POSIX_C_SOURCE", to: "200112L"),
                 .define("_DARWIN_C_SOURCE"),
