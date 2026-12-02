@@ -199,6 +199,8 @@ extension NIOSSLExtraError {
         case invalidSNIHostname
         case unknownPrivateKeyFileType
         case noForwardProgress
+        case invalidTLS13PreSharedKey
+        case invalidTLS13PreSharedKeyConfiguration
     }
 }
 
@@ -240,6 +242,30 @@ extension NIOSSLExtraError {
     /// This can happen when the `NIOSSLHandler` is unbuffering actions and gets into a state where
     /// it would potentially spin loop indefinitely.
     static let noForwardProgress = NIOSSLExtraError(baseError: .noForwardProgress, description: nil)
+
+    /// A ``NIOTLS13PreSharedKey`` could not be created because its parameters are invalid.
+    internal static let invalidTLS13PreSharedKey = NIOSSLExtraError(
+        baseError: .invalidTLS13PreSharedKey,
+        description: nil
+    )
+
+    /// The TLS 1.3 pre-shared key settings of a ``TLSConfiguration`` conflict with other settings.
+    internal static let invalidTLS13PreSharedKeyConfiguration = NIOSSLExtraError(
+        baseError: .invalidTLS13PreSharedKeyConfiguration,
+        description: nil
+    )
+
+    @inline(never)
+    internal static func invalidTLS13PreSharedKey(reason: String) -> NIOSSLExtraError {
+        let description = "Invalid TLS 1.3 pre-shared key: \(reason)"
+        return NIOSSLExtraError(baseError: .invalidTLS13PreSharedKey, description: description)
+    }
+
+    @inline(never)
+    internal static func invalidTLS13PreSharedKeyConfiguration(reason: String) -> NIOSSLExtraError {
+        let description = "Invalid TLS 1.3 pre-shared key configuration: \(reason)"
+        return NIOSSLExtraError(baseError: .invalidTLS13PreSharedKeyConfiguration, description: description)
+    }
 
     @inline(never)
     internal static func failedToValidateHostname(expectedName: String) -> NIOSSLExtraError {
