@@ -31,6 +31,7 @@ set(CMAKE_Swift_MODULE_DIRECTORY ${CMAKE_BINARY_DIR}/swift)
 set(SWIFT_NIO_SSL_COMPILE_OPTIONS
     -package-name swift-nio-ssl
     -enable-upcoming-feature MemberImportVisibility
+    -enable-experimental-feature Lifetimes
 )
 
 set(CMAKE_POSITION_INDEPENDENT_CODE ${BUILD_SHARED_LIBS})

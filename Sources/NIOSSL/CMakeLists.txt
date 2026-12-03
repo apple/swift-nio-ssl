@@ -15,6 +15,7 @@
 add_library(NIOSSL
   "AndroidCABundle.swift"
   "ByteBufferBIO.swift"
+  "ClientHello.swift"
   "CustomPrivateKey.swift"
   "FreeBSDCABundle.swift"
   "IdentityVerification.swift"
