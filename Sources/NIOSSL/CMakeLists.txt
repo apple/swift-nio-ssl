@@ -26,7 +26,6 @@ add_library(NIOSSL
   "NIOSSLServerHandler.swift"
   "ObjectIdentifier.swift"
   "PosixPort.swift"
-  "RawSpanCompatibility.swift"
   "SSLCallbacks.swift"
   "SSLCertificate.swift"
   "SSLCertificateExtensions.swift"

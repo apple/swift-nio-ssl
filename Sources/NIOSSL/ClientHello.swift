@@ -15,18 +15,10 @@
 @_implementationOnly import CNIOBoringSSL
 
 // BoringSSL owns the ClientHello, and it is only valid until the early callback returns. We can't retain it, so the
-// types in this file borrow it instead. They are non-copyable, and they read the ClientHello through RawSpan, which
-// checks that every read is in bounds.
-//
-// On Swift 6.2 and later they are also non-escapable, and each one's lifetime depends on the span it came from, so the
-// compiler checks that none of them outlives the early callback. Swift 6.1 has neither, so it builds the same code
-// against a stand-in RawSpan (see RawSpanCompatibility.swift), without the lifetime checks.
-//
-// `#if` can't wrap part of an inheritance clause or an accessor's attributes, so each type's stored properties,
-// initializer and view-returning getters are declared once per compiler, as is the RawSpan helper that returns a span.
-// Everything else is shared.
+// types in this file borrow it instead. They are non-copyable and non-escapable, and each one's lifetime depends on the
+// span it came from, so the compiler checks that none of them outlives the early callback. They read the ClientHello
+// through RawSpan, which checks that every read is in bounds.
 
-#if compiler(>=6.2)
 /// A ClientHello, borrowed from BoringSSL's early callback.
 @available(macOS 10.14.4, iOS 12.2, watchOS 5.2, tvOS 12.2, visionOS 1.0, *)
 internal struct ClientHello: ~Copyable, ~Escapable {
@@ -66,7 +58,7 @@ extension ClientHello {
                 guard let found = self.find(type: UInt16(TLSEXT_TYPE_supported_versions)) else {
                     return nil
                 }
-                return SupportedVersionsExtension(self.bytes.extracting(found.body))
+                return SupportedVersionsExtension(found.body)
             }
         }
 
@@ -77,7 +69,7 @@ extension ClientHello {
                 guard let found = self.find(type: UInt16(TLSEXT_TYPE_pre_shared_key)) else {
                     return nil
                 }
-                return PreSharedKeyExtension(self.bytes.extracting(found.body), isLastExtension: found.isLast)
+                return PreSharedKeyExtension(found.body, isLastExtension: found.isLast)
             }
         }
     }
@@ -108,110 +100,6 @@ extension ClientHello {
 }
 
 @available(macOS 10.14.4, iOS 12.2, watchOS 5.2, tvOS 12.2, visionOS 1.0, *)
-extension RawSpan {
-    /// Removes a length-prefixed slice from the front of this span and returns it.
-    ///
-    /// - returns: The slice, or `nil` if there are too few bytes, in which case this span is unchanged.
-    @_lifetime(copy self)
-    fileprivate mutating func readLengthPrefixedSlice<Length: FixedWidthInteger & BitwiseCopyable>(
-        as: Length.Type
-    ) -> RawSpan? {
-        var rest = self
-        let length: Length? = rest.readInteger()
-        guard let length, rest.byteCount >= Int(length) else {
-            return nil
-        }
-        self = rest.extracting(droppingFirst: Int(length))
-        return rest.extracting(first: Int(length))
-    }
-}
-#else
-/// A ClientHello, borrowed from BoringSSL's early callback.
-@available(macOS 10.14.4, iOS 12.2, watchOS 5.2, tvOS 12.2, visionOS 1.0, *)
-internal struct ClientHello: ~Copyable {
-    private let extensionBytes: RawSpan
-
-    /// Borrows a ClientHello. It is not retained, so it must outlive this value.
-    init(borrowing clientHello: UnsafePointer<SSL_CLIENT_HELLO>) {
-        self.extensionBytes = RawSpan(_unsafeBytes: Self.extensionsBuffer(of: clientHello))
-    }
-
-    /// The extensions in this ClientHello.
-    var extensions: Extensions {
-        Extensions(self.extensionBytes)
-    }
-}
-
-@available(macOS 10.14.4, iOS 12.2, watchOS 5.2, tvOS 12.2, visionOS 1.0, *)
-extension ClientHello {
-    /// The extensions in a ClientHello, borrowed from the ClientHello.
-    struct Extensions: ~Copyable {
-        private let bytes: RawSpan
-
-        fileprivate init(_ bytes: RawSpan) {
-            self.bytes = bytes
-        }
-
-        /// The `supported_versions` extension, if the client sent one.
-        var supportedVersions: SupportedVersionsExtension? {
-            guard let found = self.find(type: UInt16(TLSEXT_TYPE_supported_versions)) else {
-                return nil
-            }
-            return SupportedVersionsExtension(self.bytes.extracting(found.body))
-        }
-
-        /// The `pre_shared_key` extension, if the client sent one.
-        var preSharedKey: PreSharedKeyExtension? {
-            guard let found = self.find(type: UInt16(TLSEXT_TYPE_pre_shared_key)) else {
-                return nil
-            }
-            return PreSharedKeyExtension(self.bytes.extracting(found.body), isLastExtension: found.isLast)
-        }
-    }
-
-    /// A `supported_versions` extension, borrowed from a ClientHello.
-    struct SupportedVersionsExtension: ~Copyable {
-        private let body: RawSpan
-
-        fileprivate init(_ body: RawSpan) {
-            self.body = body
-        }
-    }
-
-    /// A `pre_shared_key` extension, borrowed from a ClientHello.
-    struct PreSharedKeyExtension: ~Copyable {
-        private let body: RawSpan
-
-        /// Whether this is the last extension in the ClientHello, as TLS 1.3 requires.
-        let isLastExtension: Bool
-
-        fileprivate init(_ body: RawSpan, isLastExtension: Bool) {
-            self.body = body
-            self.isLastExtension = isLastExtension
-        }
-    }
-}
-
-@available(macOS 10.14.4, iOS 12.2, watchOS 5.2, tvOS 12.2, visionOS 1.0, *)
-extension RawSpan {
-    /// Removes a length-prefixed slice from the front of this span and returns it.
-    ///
-    /// - returns: The slice, or `nil` if there are too few bytes, in which case this span is unchanged.
-    fileprivate mutating func readLengthPrefixedSlice<Length: FixedWidthInteger & BitwiseCopyable>(
-        as: Length.Type
-    ) -> RawSpan? {
-        var rest = self
-        let length: Length? = rest.readInteger()
-        guard let length, rest.byteCount >= Int(length) else {
-            return nil
-        }
-        self = rest.extracting(droppingFirst: Int(length))
-        return rest.extracting(first: Int(length))
-    }
-}
-#endif
-
-@available(macOS 10.14.4, iOS 12.2, watchOS 5.2, tvOS 12.2, visionOS 1.0, *)
 extension ClientHello {
     /// The extensions block of a ClientHello.
     private static func extensionsBuffer(of clientHello: UnsafePointer<SSL_CLIENT_HELLO>) -> UnsafeRawBufferPointer {
@@ -226,9 +114,10 @@ extension ClientHello.Extensions {
     /// BoringSSL checks that the extensions are well formed, with no duplicates, before the early callback runs. We
     /// check every length anyway, and treat a malformed extension block as not containing the extension.
     ///
-    /// - returns: The offsets of the extension's body in the extension block and whether it's the last extension, or
-    ///     `nil` if the client didn't send the extension or the extensions are malformed.
-    private func find(type: UInt16) -> (body: Range<Int>, isLast: Bool)? {
+    /// - returns: The extension's body and whether it's the last extension, or `nil` if the client didn't send the
+    ///     extension or the extensions are malformed.
+    @_lifetime(copy self)
+    private func find(type: UInt16) -> (body: RawSpan, isLast: Bool)? {
         var rest = self.bytes
         while !rest.isEmpty {
             // struct { ExtensionType extension_type; opaque extension_data<0..2^16-1>; } Extension;
@@ -239,9 +128,7 @@ extension ClientHello.Extensions {
             }
 
             if extensionType == type {
-                // `rest` is the end of the extension block, so the body ends where `rest` starts.
-                let end = self.bytes.byteCount - rest.byteCount
-                return ((end - body.byteCount)..<end, rest.isEmpty)
+                return (body, rest.isEmpty)
             }
         }
         return nil
@@ -359,10 +246,24 @@ extension ClientHello.PreSharedKeyExtension {
     }
 }
 
-// Swift 6.2 can't infer the lifetime of a mutating method on a span if it has parameters, and Swift 6.1 can't parse
-// lifetime annotations, so these shared readers have no parameters.
 @available(macOS 10.14.4, iOS 12.2, watchOS 5.2, tvOS 12.2, visionOS 1.0, *)
 extension RawSpan {
+    /// Removes a length-prefixed slice from the front of this span and returns it.
+    ///
+    /// - returns: The slice, or `nil` if there are too few bytes, in which case this span is unchanged.
+    @_lifetime(copy self)
+    fileprivate mutating func readLengthPrefixedSlice<Length: FixedWidthInteger & BitwiseCopyable>(
+        as: Length.Type
+    ) -> RawSpan? {
+        var rest = self
+        let length: Length? = rest.readInteger()
+        guard let length, rest.byteCount >= Int(length) else {
+            return nil
+        }
+        self = rest.extracting(droppingFirst: Int(length))
+        return rest.extracting(first: Int(length))
+    }
+
     /// Removes a big-endian `UInt16` from the front of this span and returns it, or returns `nil` if there are too few
     /// bytes.
     fileprivate mutating func readUInt16() -> UInt16? {
