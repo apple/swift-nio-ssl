@@ -74,6 +74,8 @@ public struct NIOSSLPKCS12Bundle: Hashable {
             }
             certs.append(NIOSSLCertificate.fromUnsafePointer(takingOwnership: stackCertPtr))
         }
+        // The certificates are owned by `certs` now; free only the stack that held them.
+        caCerts.map { CNIOBoringSSLShims_sk_X509_free($0) }
 
         self.certificateChain = certs
         self.privateKey = NIOSSLPrivateKey.fromUnsafePointer(takingOwnership: actualKey)
