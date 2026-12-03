@@ -55,10 +55,10 @@ extension ClientHello {
         var supportedVersions: SupportedVersionsExtension? {
             @_lifetime(copy self)
             get {
-                guard let found = self.find(type: UInt16(TLSEXT_TYPE_supported_versions)) else {
+                guard let body = self.find(type: UInt16(TLSEXT_TYPE_supported_versions)) else {
                     return nil
                 }
-                return SupportedVersionsExtension(found.body)
+                return SupportedVersionsExtension(body)
             }
         }
 
@@ -66,10 +66,10 @@ extension ClientHello {
         var preSharedKey: PreSharedKeyExtension? {
             @_lifetime(copy self)
             get {
-                guard let found = self.find(type: UInt16(TLSEXT_TYPE_pre_shared_key)) else {
+                guard let body = self.find(type: UInt16(TLSEXT_TYPE_pre_shared_key)) else {
                     return nil
                 }
-                return PreSharedKeyExtension(found.body, isLastExtension: found.isLast)
+                return PreSharedKeyExtension(body)
             }
         }
     }
@@ -88,13 +88,9 @@ extension ClientHello {
     struct PreSharedKeyExtension: ~Copyable, ~Escapable {
         private let body: RawSpan
 
-        /// Whether this is the last extension in the ClientHello, as TLS 1.3 requires.
-        let isLastExtension: Bool
-
         @_lifetime(copy body)
-        fileprivate init(_ body: RawSpan, isLastExtension: Bool) {
+        fileprivate init(_ body: RawSpan) {
             self.body = body
-            self.isLastExtension = isLastExtension
         }
     }
 }
@@ -114,10 +110,10 @@ extension ClientHello.Extensions {
     /// BoringSSL checks that the extensions are well formed, with no duplicates, before the early callback runs. We
     /// check every length anyway, and treat a malformed extension block as not containing the extension.
     ///
-    /// - returns: The extension's body and whether it's the last extension, or `nil` if the client didn't send the
-    ///     extension or the extensions are malformed.
+    /// - returns: The extension's body, or `nil` if the client didn't send the extension or the extensions are
+    ///     malformed.
     @_lifetime(copy self)
-    private func find(type: UInt16) -> (body: RawSpan, isLast: Bool)? {
+    private func find(type: UInt16) -> RawSpan? {
         var rest = self.bytes
         while !rest.isEmpty {
             // struct { ExtensionType extension_type; opaque extension_data<0..2^16-1>; } Extension;
@@ -128,7 +124,7 @@ extension ClientHello.Extensions {
             }
 
             if extensionType == type {
-                return (body, rest.isEmpty)
+                return body
             }
         }
         return nil
@@ -144,7 +140,7 @@ extension ClientHello.SupportedVersionsExtension {
     var offersTLS13: Bool {
         // struct { ProtocolVersion versions<2..254>; } SupportedVersions;
         var rest = self.body
-        guard var versions = rest.readLengthPrefixedSlice(as: UInt8.self),
+        guard var versions = rest.readLengthPrefixedSlice(as: UInt8.self, minimumLength: 2),
             rest.isEmpty && versions.byteCount % 2 == 0
         else {
             return false
@@ -175,9 +171,9 @@ extension ClientHello.PreSharedKeyExtension {
     var offeredImportedIdentities: [NIOTLS13PreSharedKey.Identity]? {
         // struct { PskIdentity identities<7..2^16-1>; PskBinderEntry binders<33..2^16-1>; } OfferedPsks;
         var rest = self.body
-        guard var identities = rest.readLengthPrefixedSlice(as: UInt16.self),
-            var binders = rest.readLengthPrefixedSlice(as: UInt16.self),
-            !identities.isEmpty && !binders.isEmpty && rest.isEmpty
+        guard var identities = rest.readLengthPrefixedSlice(as: UInt16.self, minimumLength: 7),
+            var binders = rest.readLengthPrefixedSlice(as: UInt16.self, minimumLength: 33),
+            rest.isEmpty
         else {
             return nil
         }
@@ -186,7 +182,7 @@ extension ClientHello.PreSharedKeyExtension {
         // opaque PskBinderEntry<32..255>;
         var binderCount = 0
         while !binders.isEmpty {
-            guard let binder = binders.readLengthPrefixedSlice(as: UInt8.self), binder.byteCount >= 32 else {
+            guard binders.readLengthPrefixedSlice(as: UInt8.self, minimumLength: 32) != nil else {
                 return nil
             }
             binderCount += 1
@@ -198,9 +194,8 @@ extension ClientHello.PreSharedKeyExtension {
         var identityCount = 0
         while !identities.isEmpty {
             guard identityCount < binderCount,
-                let identity = identities.readLengthPrefixedSlice(as: UInt16.self),
-                identities.readUInt32() != nil,
-                !identity.isEmpty
+                let identity = identities.readLengthPrefixedSlice(as: UInt16.self, minimumLength: 1),
+                identities.readUInt32() != nil
             else {
                 return nil
             }
@@ -228,11 +223,11 @@ extension ClientHello.PreSharedKeyExtension {
         //   uint16 target_kdf;
         // } ImportedIdentity;
         var rest = identity
-        guard let externalIdentity = rest.readLengthPrefixedSlice(as: UInt16.self),
+        guard let externalIdentity = rest.readLengthPrefixedSlice(as: UInt16.self, minimumLength: 1),
             let context = rest.readLengthPrefixedSlice(as: UInt16.self),
             let targetProtocol = rest.readUInt16(),
             let targetKDF = rest.readUInt16(),
-            !externalIdentity.isEmpty && rest.isEmpty,
+            rest.isEmpty,
             targetProtocol == ClientHello.SupportedVersionsExtension.tls13
                 && (targetKDF == Self.hkdfSHA256TargetKDF || targetKDF == Self.hkdfSHA384TargetKDF)
         else {
@@ -250,14 +245,18 @@ extension ClientHello.PreSharedKeyExtension {
 extension RawSpan {
     /// Removes a length-prefixed slice from the front of this span and returns it.
     ///
-    /// - returns: The slice, or `nil` if there are too few bytes, in which case this span is unchanged.
+    /// - parameters:
+    ///     - minimumLength: The fewest bytes the slice may hold.
+    /// - returns: The slice, or `nil` if there are too few bytes or the slice is shorter than `minimumLength`, in
+    ///     which case this span is unchanged.
     @_lifetime(copy self)
     fileprivate mutating func readLengthPrefixedSlice<Length: FixedWidthInteger & BitwiseCopyable>(
-        as: Length.Type
+        as: Length.Type,
+        minimumLength: Int = 0
     ) -> RawSpan? {
         var rest = self
         let length: Length? = rest.readInteger()
-        guard let length, rest.byteCount >= Int(length) else {
+        guard let length, Int(length) >= minimumLength, rest.byteCount >= Int(length) else {
             return nil
         }
         self = rest.extracting(droppingFirst: Int(length))

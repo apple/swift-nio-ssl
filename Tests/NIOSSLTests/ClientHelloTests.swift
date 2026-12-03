@@ -143,6 +143,10 @@ struct ClientHelloTests {
         emptyIdentity.appendU16LengthPrefixed([0, 0, 0, 0, 0, 0])
         emptyIdentity.appendU16LengthPrefixed(binder)
 
+        var emptyIdentityList: [UInt8] = []
+        emptyIdentityList.appendU16LengthPrefixed([])
+        emptyIdentityList.appendU16LengthPrefixed(binder)
+
         var emptyBinderList: [UInt8] = []
         emptyBinderList.appendU16LengthPrefixed(identityList)
         emptyBinderList.appendU16LengthPrefixed([])
@@ -152,7 +156,7 @@ struct ClientHelloTests {
             "truncated": Array(valid.dropLast()),
             "trailing bytes": valid + [0],
             "empty identity and binder lists": [0, 0, 0, 0],
-            "empty identity list": [0, 0] + Array(valid.dropFirst(2 + valid.count - 35)),
+            "empty identity list": emptyIdentityList,
             "empty binder list": emptyBinderList,
             "empty identity": emptyIdentity,
             "more binders than identities": preSharedKeyExtension(
@@ -198,22 +202,23 @@ struct ClientHelloTests {
         )
         let serverName = ClientHelloExtension(type: 0, body: [1, 2, 3])
 
+        let a = NIOTLS13PreSharedKey.Identity(externalIdentity: "a".utf8)
         withClientHello(extensions: [serverName, supportedVersions, preSharedKey]) { clientHello in
             let extensions = clientHello.extensions
             #expect(extensions.supportedVersions?.offersTLS13 == true)
-            #expect(extensions.preSharedKey?.isLastExtension == true)
-            #expect(
-                extensions.preSharedKey?.offeredImportedIdentities == [
-                    NIOTLS13PreSharedKey.Identity(externalIdentity: "a".utf8)
-                ]
-            )
+            #expect(extensions.preSharedKey?.offeredImportedIdentities == [a])
         }
         withClientHello(extensions: [preSharedKey, supportedVersions]) { clientHello in
-            #expect(clientHello.extensions.preSharedKey?.isLastExtension == false)
+            let extensions = clientHello.extensions
+            #expect(extensions.supportedVersions?.offersTLS13 == true)
+            #expect(extensions.preSharedKey?.offeredImportedIdentities == [a])
         }
         withClientHello(extensions: [serverName]) { clientHello in
-            #expect(clientHello.extensions.supportedVersions?.offersTLS13 == nil)
-            #expect(clientHello.extensions.preSharedKey?.isLastExtension == nil)
+            let extensions = clientHello.extensions
+            let supportedVersionsMissing = extensions.supportedVersions == nil
+            let preSharedKeyMissing = extensions.preSharedKey == nil
+            #expect(supportedVersionsMissing)
+            #expect(preSharedKeyMissing)
         }
 
         // BoringSSL rejects malformed extension blocks before the early callback, but lookups must still be safe.
