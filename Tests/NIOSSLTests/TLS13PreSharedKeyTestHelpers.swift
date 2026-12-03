@@ -34,3 +34,61 @@ func makePSK(
         hashFunction: hashFunction
     )
 }
+
+let preSharedKeyExtensionType: UInt16 = 41
+
+let supportedVersionsExtensionType: UInt16 = 43
+
+struct ClientHelloExtension {
+    var type: UInt16
+    var body: [UInt8]
+}
+
+func importedIdentity(
+    _ identity: [UInt8],
+    context: [UInt8] = [],
+    targetProtocol: UInt16 = 0x0304,
+    targetKDF: UInt16 = 0x0001
+) -> [UInt8] {
+    var bytes: [UInt8] = []
+    bytes.appendU16LengthPrefixed(identity)
+    bytes.appendU16LengthPrefixed(context)
+    bytes.appendU16(targetProtocol)
+    bytes.appendU16(targetKDF)
+    return bytes
+}
+
+/// Builds the body of a `pre_shared_key` extension, with a placeholder binder for each identity.
+func preSharedKeyExtension(identities: [[UInt8]], binderCount: Int? = nil) -> [UInt8] {
+    var identityList: [UInt8] = []
+    for identity in identities {
+        identityList.appendU16LengthPrefixed(identity)
+        identityList.appendU32(0)
+    }
+    var binderList: [UInt8] = []
+    for _ in 0..<(binderCount ?? identities.count) {
+        binderList.append(32)
+        binderList.append(contentsOf: Array(repeating: 0xAB, count: 32))
+    }
+    var bytes: [UInt8] = []
+    bytes.appendU16LengthPrefixed(identityList)
+    bytes.appendU16LengthPrefixed(binderList)
+    return bytes
+}
+
+extension [UInt8] {
+    mutating func appendU16(_ value: UInt16) {
+        self.append(UInt8(value >> 8))
+        self.append(UInt8(value & 0xFF))
+    }
+
+    mutating func appendU32(_ value: UInt32) {
+        self.appendU16(UInt16(value >> 16))
+        self.appendU16(UInt16(value & 0xFFFF))
+    }
+
+    mutating func appendU16LengthPrefixed(_ bytes: [UInt8]) {
+        self.appendU16(UInt16(bytes.count))
+        self.append(contentsOf: bytes)
+    }
+}
