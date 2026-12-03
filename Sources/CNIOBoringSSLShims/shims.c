@@ -67,6 +67,10 @@ void CNIOBoringSSLShims_sk_X509_pop_free(STACK_OF(X509) *sk, sk_X509_free_func f
     return sk_X509_pop_free(sk, free_func);
 }
 
+void CNIOBoringSSLShims_sk_X509_free(STACK_OF(X509) *sk) {
+    sk_X509_free(sk);
+}
+
 size_t CNIOBoringSSLShims_sk_X509_push(STACK_OF(X509) *sk, X509 *p) {
     return sk_X509_push(sk, p);
 }

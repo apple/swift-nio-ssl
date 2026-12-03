@@ -43,6 +43,7 @@ size_t CNIOBoringSSLShims_sk_X509_num(const STACK_OF(X509) *sk);
 X509 *CNIOBoringSSLShims_sk_X509_value(const STACK_OF(X509) *sk, size_t i);
 STACK_OF(X509) *CNIOBoringSSLShims_sk_X509_new_null(void);
 void CNIOBoringSSLShims_sk_X509_pop_free(STACK_OF(X509) *sk, sk_X509_free_func free_func);
+void CNIOBoringSSLShims_sk_X509_free(STACK_OF(X509) *sk);
 size_t CNIOBoringSSLShims_sk_X509_push(STACK_OF(X509) *sk, X509 *p);
 
 size_t CNIOBoringSSLShims_sk_CRYPTO_BUFFER_num(const STACK_OF(CRYPTO_BUFFER) *sk);
