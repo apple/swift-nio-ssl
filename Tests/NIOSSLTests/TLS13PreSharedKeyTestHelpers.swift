@@ -127,19 +127,6 @@ func pskServerConfiguration(_ callback: @escaping NIOTLS13PreSharedKeyServerCall
     TLSConfiguration.makeTLS13PreSharedKeyServerConfiguration(preSharedKeyCallback: callback)
 }
 
-func mixedServerConfiguration(
-    _ callback: @escaping NIOTLS13PreSharedKeyServerCallback,
-    certificateAndKey: (NIOSSLCertificate, NIOSSLPrivateKey) = pskTestCertAndKey
-) -> TLSConfiguration {
-    var configuration = TLSConfiguration.makeServerConfiguration(
-        certificateChain: [.certificate(certificateAndKey.0)],
-        privateKey: .privateKey(certificateAndKey.1)
-    )
-    configuration.tls13PreSharedKeyServerCallback = callback
-    configuration.tls13PreSharedKeyPolicy = .preSharedKeyOrCertificate
-    return configuration
-}
-
 func assertInvalidConfiguration(
     _ configuration: TLSConfiguration,
     containing text: String,

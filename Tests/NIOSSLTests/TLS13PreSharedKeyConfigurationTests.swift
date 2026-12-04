@@ -143,18 +143,11 @@ struct TLS13PreSharedKeyConfigurationTests {
         assertInvalidConfiguration(keyOnly, containing: "must not have a certificate")
     }
 
-    @Test
-    func testPSKOnlyServerRejectsRequiredClientCertificates() {
-        for verification in [CertificateVerification.fullVerification, .noHostnameVerification] {
-            var configuration = pskServerConfiguration({ _, promise in promise.succeed(.init(preSharedKeys: [])) })
-            configuration.certificateVerification = verification
-            assertInvalidConfiguration(configuration, containing: "cannot require client certificates")
-        }
-
-        var optional = pskServerConfiguration({ _, promise in promise.succeed(.init(preSharedKeys: [])) })
-        optional.certificateVerification = .optionalVerification
-        optional.trustRoots = .certificates([pskTestCertAndKey.0])
-        #expect(throws: Never.self) { try NIOSSLContext(configuration: optional) }
+    @Test(arguments: [CertificateVerification.fullVerification, .noHostnameVerification, .optionalVerification])
+    func testPSKOnlyServerRejectsClientCertificateVerification(verification: CertificateVerification) {
+        var configuration = pskServerConfiguration({ _, promise in promise.succeed(.init(preSharedKeys: [])) })
+        configuration.certificateVerification = verification
+        assertInvalidConfiguration(configuration, containing: "cannot verify client certificates")
     }
 
     @Test

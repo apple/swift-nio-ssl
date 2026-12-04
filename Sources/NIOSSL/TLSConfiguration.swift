@@ -1336,9 +1336,9 @@ extension TLSConfiguration {
                 if hasCertificateChain || hasPrivateKey {
                     throw fail("preSharedKeyOnly servers must not have a certificate chain or private key")
                 }
-                if self.certificateVerification.requiresPeerCertificate {
+                if self.certificateVerification != .none {
                     throw fail(
-                        "preSharedKeyOnly servers cannot require client certificates: they are never requested in "
+                        "preSharedKeyOnly servers cannot verify client certificates: they are never requested in "
                             + "pre-shared key handshakes"
                     )
                 }
