@@ -645,6 +645,10 @@ extension TLSConfiguration {
         }
         let isSSLContextCallbackEqual =
             ClosureBits(self.sslContextCallback) == ClosureBits(comparing.sslContextCallback)
+        let isTLS13PreSharedKeyClientCallbackEqual =
+            ClosureBits(self.tls13PreSharedKeyClientCallback) == ClosureBits(comparing.tls13PreSharedKeyClientCallback)
+        let isTLS13PreSharedKeyServerCallbackEqual =
+            ClosureBits(self.tls13PreSharedKeyServerCallback) == ClosureBits(comparing.tls13PreSharedKeyServerCallback)
 
         return self.minimumTLSVersion == comparing.minimumTLSVersion
             && self.maximumTLSVersion == comparing.maximumTLSVersion && self.cipherSuites == comparing.cipherSuites
@@ -657,11 +661,8 @@ extension TLSConfiguration {
             && self.shutdownTimeout == comparing.shutdownTimeout && isKeyLoggerCallbacksEqual
             && self.renegotiationSupport == comparing.renegotiationSupport
             && self.sendCANameList == comparing.sendCANameList && isSSLContextCallbackEqual && isPSKClientProviderEqual
-            && isPSKServerProviderEqual && self.pskHint == comparing.pskHint
-            && ClosureBits(self.tls13PreSharedKeyClientCallback)
-                == ClosureBits(comparing.tls13PreSharedKeyClientCallback)
-            && ClosureBits(self.tls13PreSharedKeyServerCallback)
-                == ClosureBits(comparing.tls13PreSharedKeyServerCallback)
+            && isPSKServerProviderEqual && self.pskHint == comparing.pskHint && isTLS13PreSharedKeyClientCallbackEqual
+            && isTLS13PreSharedKeyServerCallbackEqual
             && self.tls13PreSharedKeyPolicy == comparing.tls13PreSharedKeyPolicy
     }
 
@@ -1263,7 +1264,7 @@ extension NIOSSLPrivateKeySource {
 
 extension TLSConfiguration {
     /// The TLS 1.3 external pre-shared key settings of a configuration, once validated.
-    internal struct TLS13PreSharedKeyMode: Sendable {
+    internal struct TLS13PreSharedKeySettings: Sendable {
         /// Which kinds of handshake are accepted.
         internal var policy: NIOTLS13PreSharedKeyPolicy
 
@@ -1278,13 +1279,13 @@ extension TLSConfiguration {
     ///
     /// - returns: The validated settings, or `nil` if TLS 1.3 pre-shared keys aren't configured.
     /// - throws: ``NIOSSLExtraError/invalidTLS13PreSharedKeyConfiguration`` if the settings conflict.
-    internal func resolveTLS13PreSharedKeyMode() throws -> TLS13PreSharedKeyMode? {
-        let mode = TLS13PreSharedKeyMode(
+    internal func resolveTLS13PreSharedKeySettings() throws -> TLS13PreSharedKeySettings? {
+        let settings = TLS13PreSharedKeySettings(
             policy: self.tls13PreSharedKeyPolicy,
             clientCallback: self.tls13PreSharedKeyClientCallback,
             serverCallback: self.tls13PreSharedKeyServerCallback
         )
-        guard mode.clientCallback != nil || mode.serverCallback != nil else {
+        guard settings.clientCallback != nil || settings.serverCallback != nil else {
             return nil
         }
 
@@ -1304,13 +1305,14 @@ extension TLSConfiguration {
         }
 
         // Clients perform certificate handshakes with the settings below, so they must verify the certificate.
-        if mode.clientCallback != nil && mode.policy.allowsCertificates && self.certificateVerification == .none {
+        let isFallbackClient = settings.clientCallback != nil && settings.policy.allowsCertificates
+        if isFallbackClient && self.certificateVerification == .none {
             throw fail(
                 "preSharedKeyOrCertificate requires certificate verification, but certificateVerification is none"
             )
         }
 
-        if mode.serverCallback != nil {
+        if settings.serverCallback != nil {
             // Servers read the ClientHello with RawSpan.
             guard #available(macOS 10.14.4, iOS 12.2, watchOS 5.2, tvOS 12.2, visionOS 1.0, *) else {
                 throw fail(
@@ -1320,7 +1322,7 @@ extension TLSConfiguration {
 
             let hasCertificateChain = !self.certificateChain.isEmpty
             let hasPrivateKey = self.privateKey != nil
-            if mode.policy.allowsCertificates {
+            if settings.policy.allowsCertificates {
                 // Without both, certificate handshakes would fail at runtime. An sslContextCallback may supply
                 // either or both.
                 if !(hasCertificateChain && hasPrivateKey) && self.sslContextCallback == nil {
@@ -1346,6 +1348,6 @@ extension TLSConfiguration {
             }
         }
 
-        return mode
+        return settings
     }
 }

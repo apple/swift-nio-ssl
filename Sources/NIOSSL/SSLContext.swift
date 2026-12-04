@@ -309,7 +309,7 @@ public final class NIOSSLContext {
     fileprivate let sslContext: OpaquePointer
     private let callbackManager: CallbackManagerProtocol?
     /// The TLS 1.3 pre-shared key settings, or `nil` if they aren't configured.
-    internal let tls13PreSharedKeyMode: TLSConfiguration.TLS13PreSharedKeyMode?
+    internal let tls13PreSharedKeySettings: TLSConfiguration.TLS13PreSharedKeySettings?
     private var keyLogManager: KeyLogCallbackManager?
     internal var pskClientConfigurationCallback: _NIOPSKClientIdentityProvider?
     internal var pskServerConfigurationCallback: _NIOPSKServerIdentityProvider?
@@ -325,7 +325,7 @@ public final class NIOSSLContext {
 
         // Validate the TLS 1.3 pre-shared key configuration up front, so that invalid configurations fail before we
         // do any other work.
-        let tls13PreSharedKeyMode = try configuration.resolveTLS13PreSharedKeyMode()
+        let tls13PreSharedKeySettings = try configuration.resolveTLS13PreSharedKeySettings()
 
         guard let context = SSL_CTX_new(TLS_method()) else {
             fatalError("Failed to create new BoringSSL context")
@@ -496,7 +496,7 @@ public final class NIOSSLContext {
         self.sslContext = context
         self.configuration = configuration
         self.callbackManager = callbackManager
-        self.tls13PreSharedKeyMode = tls13PreSharedKeyMode
+        self.tls13PreSharedKeySettings = tls13PreSharedKeySettings
 
         // Always make it possible to get from an SSL_CTX structure back to this.
         let ptrToSelf = Unmanaged.passUnretained(self).toOpaque()
