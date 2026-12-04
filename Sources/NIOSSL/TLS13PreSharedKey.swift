@@ -196,7 +196,7 @@ internal struct NIOTLS13PreSharedKeyPolicy: Sendable, Hashable, CustomStringConv
     ///
     /// Certificate handshakes fail, whatever the certificate settings are. Clients reject servers that don't select
     /// one of their pre-shared keys. Servers reject clients that don't offer a pre-shared key they accept, so they must
-    /// not have a certificate, and must not require client certificates.
+    /// not have a certificate, and must not verify client certificates.
     ///
     /// This is the default.
     public static let preSharedKeyOnly = NIOTLS13PreSharedKeyPolicy(.preSharedKeyOnly)

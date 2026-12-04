@@ -12,6 +12,9 @@
 //
 //===----------------------------------------------------------------------===//
 
+import NIOCore
+import Testing
+
 @testable import NIOSSL
 
 func randomKeyBytes(count: Int = 32) -> [UInt8] {
@@ -90,5 +93,52 @@ extension [UInt8] {
     mutating func appendU16LengthPrefixed(_ bytes: [UInt8]) {
         self.appendU16(UInt16(bytes.count))
         self.append(contentsOf: bytes)
+    }
+}
+
+let pskTestCertAndKey = generateSelfSignedCert()
+
+func bestEffortHashValue(_ configuration: TLSConfiguration) -> Int {
+    var hasher = Hasher()
+    configuration.bestEffortHash(into: &hasher)
+    return hasher.finalize()
+}
+
+struct TestCallbackError: Error, Equatable {}
+
+func pskClientConfiguration(
+    _ keys: [NIOTLS13PreSharedKey],
+    policy: NIOTLS13PreSharedKeyPolicy = .preSharedKeyOnly
+) -> TLSConfiguration {
+    pskClientConfiguration({ _, promise in promise.succeed(.init(preSharedKeys: keys)) }, policy: policy)
+}
+
+func pskClientConfiguration(
+    _ callback: @escaping NIOTLS13PreSharedKeyClientCallback,
+    policy: NIOTLS13PreSharedKeyPolicy = .preSharedKeyOnly
+) -> TLSConfiguration {
+    var configuration = TLSConfiguration.makeTLS13PreSharedKeyClientConfiguration(preSharedKeyCallback: callback)
+    configuration.tls13PreSharedKeyPolicy = policy
+    configuration.trustRoots = .certificates([pskTestCertAndKey.0])
+    return configuration
+}
+
+func pskServerConfiguration(_ callback: @escaping NIOTLS13PreSharedKeyServerCallback) -> TLSConfiguration {
+    TLSConfiguration.makeTLS13PreSharedKeyServerConfiguration(preSharedKeyCallback: callback)
+}
+
+func assertInvalidConfiguration(
+    _ configuration: TLSConfiguration,
+    containing text: String,
+    sourceLocation: SourceLocation = #_sourceLocation
+) {
+    let error = #expect(
+        throws: NIOSSLExtraError.invalidTLS13PreSharedKeyConfiguration,
+        sourceLocation: sourceLocation
+    ) {
+        try NIOSSLContext(configuration: configuration)
+    }
+    if let error {
+        #expect(String(describing: error).contains(text), "\(error)", sourceLocation: sourceLocation)
     }
 }
