@@ -1273,6 +1273,11 @@ extension TLSConfiguration {
 
         /// The callback servers use to look up pre-shared keys. `nil` if the configuration can't be used by servers.
         internal var serverCallback: NIOTLS13PreSharedKeyServerCallback?
+
+        /// Whether every handshake must be authenticated with a TLS 1.3 pre-shared key.
+        internal var requiresPreSharedKey: Bool {
+            !self.policy.allowsCertificates
+        }
     }
 
     /// Validates the TLS 1.3 pre-shared key settings against the rest of the configuration.
