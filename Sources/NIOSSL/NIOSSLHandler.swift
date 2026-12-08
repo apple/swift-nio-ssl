@@ -389,6 +389,20 @@ public class NIOSSLHandler: ChannelInboundHandler, ChannelOutboundHandler, Remov
             ()
         }
 
+        // Clients look up their TLS 1.3 pre-shared keys before the handshake starts. This also fails if the context
+        // can't be used in this role: NIOSSLClientHandler rejects that at creation, but NIOSSLServerHandler can't throw.
+        switch self.connection.prepareTLS13PreSharedKeys() {
+        case .ready:
+            ()
+        case .pending:
+            self.state = .handshaking
+            return
+        case .failed(let error):
+            context.fireErrorCaught(error)
+            self.channelClose(context: context, reason: error)
+            return
+        }
+
         let result = self.connection.doHandshake()
 
         switch result {
@@ -396,6 +410,28 @@ public class NIOSSLHandler: ChannelInboundHandler, ChannelOutboundHandler, Remov
             state = .handshaking
             writeDataToNetwork(context: context, promise: nil)
         case .complete:
+            // A TLS 1.3 pre-shared key authenticates the peer, and no certificates are exchanged, so there is no
+            // certificate to validate.
+            if self.connection.negotiatedTLS13PreSharedKey != nil {
+                self.state = .active
+                self.completeHandshake(context: context)
+                return
+            }
+
+            // Peers that only accept pre-shared key handshakes are configured so that BoringSSL can't complete any
+            // other kind, so this should be unreachable. If it is ever reached we must fail closed.
+            if self.connection.parentContext.tls13PreSharedKeySettings?.requiresPreSharedKey == true {
+                assertionFailure(
+                    "Completed a handshake without a TLS 1.3 pre-shared key despite a preSharedKeyOnly policy."
+                )
+                let error = NIOSSLExtraError.invalidTLS13PreSharedKeyConfiguration(
+                    reason: "the handshake completed without a pre-shared key, but the policy is preSharedKeyOnly"
+                )
+                context.fireErrorCaught(error)
+                self.channelClose(context: context, reason: error)
+                return
+            }
+
             do {
                 try validateHostname(context: context)
             } catch {
@@ -875,6 +911,17 @@ extension NIOSSLHandler {
     public var peerValidatedCertificateChain: ValidatedCertificateChain? {
         self.connection.customVerificationManager?.verificationMetadata?.validatedCertificateChain
     }
+
+    /// The identity of the TLS 1.3 external pre-shared key that authenticated this connection.
+    ///
+    /// This is `nil` before the handshake completes, and for connections that were authenticated with
+    /// certificates.
+    ///
+    /// This variable **is not thread-safe**: you **must** call it from the correct event
+    /// loop thread.
+    internal var tls13PreSharedKeyIdentity: NIOTLS13PreSharedKey.Identity? {
+        self.connection.negotiatedTLS13PreSharedKey
+    }
 }
 
 extension Channel {
@@ -898,6 +945,14 @@ extension Channel {
             $0.peerValidatedCertificateChain
         }
     }
+
+    /// API to retrieve the identity of the TLS 1.3 pre-shared key that authenticated the connection.
+    /// See ``NIOSSLHandler/tls13PreSharedKeyIdentity``.
+    internal func nioSSL_tls13PreSharedKeyIdentity() -> EventLoopFuture<NIOTLS13PreSharedKey.Identity?> {
+        self.pipeline.handler(type: NIOSSLHandler.self).map {
+            $0.tls13PreSharedKeyIdentity
+        }
+    }
 }
 
 extension ChannelPipeline.SynchronousOperations {
@@ -917,6 +972,13 @@ extension ChannelPipeline.SynchronousOperations {
     public func nioSSL_peerValidatedCertificateChain() throws -> ValidatedCertificateChain? {
         let handler = try self.handler(type: NIOSSLHandler.self)
         return handler.peerValidatedCertificateChain
+    }
+
+    /// API to retrieve the identity of the TLS 1.3 pre-shared key that authenticated the connection.
+    /// See ``NIOSSLHandler/tls13PreSharedKeyIdentity``.
+    internal func nioSSL_tls13PreSharedKeyIdentity() throws -> NIOTLS13PreSharedKey.Identity? {
+        let handler = try self.handler(type: NIOSSLHandler.self)
+        return handler.tls13PreSharedKeyIdentity
     }
 }
 

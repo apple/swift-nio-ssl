@@ -254,6 +254,18 @@ private func clientPSKCallback(
     return UInt32(clientPSK.count)
 }
 
+/// The BoringSSL info callback, used to record the selected TLS 1.3 pre-shared key.
+private func tls13PreSharedKeyInfoCallback(ssl: OpaquePointer?, type: CInt, value: CInt) {
+    guard let ssl, type & SSL_CB_HANDSHAKE_DONE != 0 else {
+        return
+    }
+
+    // The selected credential is only available while the handshake state exists, which it does during
+    // this callback.
+    let connection = SSLConnection.loadConnectionFromSSL(ssl)
+    connection.recordNegotiatedTLS13PreSharedKey()
+}
+
 private func sslContextCallback(ssl: OpaquePointer?, arg: UnsafeMutableRawPointer?) -> Int32 {
     guard let ssl = ssl else {
         preconditionFailure(
@@ -335,8 +347,17 @@ public final class NIOSSLContext {
         // configuring it fails. Nothing can throw after that.
         var configuration = configuration
         do {
+            // TLS 1.3 pre-shared keys require TLS 1.3, so we clamp the minimum version. The maximum version has been
+            // validated already.
+            let effectiveMinimumTLSVersion: TLSVersion
+            if tls13PreSharedKeySettings == nil {
+                effectiveMinimumTLSVersion = configuration.minimumTLSVersion
+            } else {
+                effectiveMinimumTLSVersion = .tlsv13
+            }
+
             let minTLSVersion: CInt
-            switch configuration.minimumTLSVersion {
+            switch effectiveMinimumTLSVersion {
             case .tlsv13:
                 minTLSVersion = TLS1_3_VERSION
             case .tlsv12:
@@ -421,14 +442,21 @@ public final class NIOSSLContext {
                 }
             }
 
-            // Configure certificate validation
-            try NIOSSLContext.configureCertificateValidation(
-                context: context,
-                verification: configuration.certificateVerification,
-                trustRoots: configuration.trustRoots,
-                additionalTrustRoots: configuration.additionalTrustRoots,
-                sendCANames: configuration.sendCANameList
-            )
+            // Configure certificate validation.
+            //
+            // PSK-only clients must not set SSL_VERIFY_PEER: BoringSSL treats that as willingness to accept
+            // certificate-authenticated servers. As certificates are never accepted, we skip this entirely. That also
+            // applies to servers using this context, which is fine: PSK-only servers never request client certificates.
+            let isPreSharedKeyOnlyClient = tls13PreSharedKeySettings?.isPreSharedKeyOnlyClient ?? false
+            if !isPreSharedKeyOnlyClient {
+                try NIOSSLContext.configureCertificateValidation(
+                    context: context,
+                    verification: configuration.certificateVerification,
+                    trustRoots: configuration.trustRoots,
+                    additionalTrustRoots: configuration.additionalTrustRoots,
+                    sendCANames: configuration.sendCANameList
+                )
+            }
 
             // Configure verification algorithms
             if let verifySignatureAlgorithms = configuration.verifySignatureAlgorithms {
@@ -481,6 +509,12 @@ public final class NIOSSLContext {
             if configuration.encodedApplicationProtocols.count > 0 {
                 try NIOSSLContext.setAlpnProtocols(configuration.encodedApplicationProtocols, context: context)
                 NIOSSLContext.setAlpnCallback(context: context)
+            }
+
+            // Configure TLS 1.3 pre-shared keys. Both clients and servers add them to each connection once their callback
+            // has completed, so there's nothing to add to the context.
+            if tls13PreSharedKeySettings != nil {
+                SSL_CTX_set_info_callback(context, tls13PreSharedKeyInfoCallback)
             }
 
             // Add a key log callback.
@@ -847,6 +881,16 @@ extension NIOSSLContext {
 }
 
 extension NIOSSLContext {
+    /// Calls `body` with the underlying `SSL_CTX`, keeping this context alive until `body` returns.
+    ///
+    /// This is for tests that need to inspect or adjust the BoringSSL configuration. The pointer must not escape
+    /// `body`.
+    internal func _testOnly_withUnsafeSSLContext<Result>(_ body: (OpaquePointer) throws -> Result) rethrows -> Result {
+        try withExtendedLifetime(self) {
+            try body(self.sslContext)
+        }
+    }
+
     /// Exposes the CA Name list count from BoringSSL's STACK_OF(X509_NAME)
     func getX509NameListCount() -> Int {
         guard let caNameList = SSL_CTX_get_client_CA_list(self.sslContext) else {

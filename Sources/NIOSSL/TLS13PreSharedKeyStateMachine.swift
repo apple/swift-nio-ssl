@@ -12,6 +12,8 @@
 //
 //===----------------------------------------------------------------------===//
 
+import NIOCore
+
 /// Tracks the TLS 1.3 external pre-shared keys of a single connection.
 ///
 /// Clients and servers both get their pre-shared keys from a user callback, add them to the connection, and then
@@ -246,5 +248,135 @@ internal struct TLS13PreSharedKeyStateMachine {
             }
         }
         return try preSharedKeys.map { try TLS13PreSharedKeyCredential($0) }
+    }
+}
+
+// MARK: - Driving the state machine
+
+/// The result of a TLS 1.3 pre-shared key callback.
+internal protocol TLS13PreSharedKeyResponse: Sendable {
+    /// The pre-shared keys to add to the connection.
+    var preSharedKeys: [NIOTLS13PreSharedKey] { get }
+}
+
+extension NIOTLS13PreSharedKeyClientResponse: TLS13PreSharedKeyResponse {}
+
+extension NIOTLS13PreSharedKeyServerResponse: TLS13PreSharedKeyResponse {}
+
+extension SSLConnection {
+    /// The identity of the TLS 1.3 pre-shared key that authenticated this connection, if any.
+    internal var negotiatedTLS13PreSharedKey: NIOTLS13PreSharedKey.Identity? {
+        self.tls13PreSharedKeys.negotiatedIdentity
+    }
+
+    /// An error explaining why the TLS 1.3 pre-shared key settings of the parent context can't be used with this
+    /// connection's role, if they can't.
+    internal var tls13PreSharedKeyRoleError: NIOSSLExtraError? {
+        guard let role = self.role else {
+            return nil
+        }
+        return self.parentContext.tls13PreSharedKeySettings?.roleError(for: role)
+    }
+
+    /// Whether a connection is ready for its next handshake step, as far as TLS 1.3 pre-shared keys are concerned.
+    enum TLS13PreSharedKeyReadiness {
+        case ready
+        case pending
+        case failed(any Error)
+    }
+
+    /// Gets the TLS 1.3 pre-shared keys ready for the next handshake step. Must be called before every step.
+    ///
+    /// Clients look up their pre-shared keys here, before they send the ClientHello. Servers look up theirs in
+    /// ``selectTLS13PreSharedKeys(clientHello:)``, once they have the ClientHello, so for them this only checks that
+    /// the context can be used by servers.
+    func prepareTLS13PreSharedKeys() -> TLS13PreSharedKeyReadiness {
+        if let roleError = self.tls13PreSharedKeyRoleError {
+            return .failed(roleError)
+        }
+        guard self.role == .client else {
+            return .ready
+        }
+
+        switch self.tls13PreSharedKeys.preSharedKeysNeeded() {
+        case .proceed, .withoutPreSharedKeys(.proceed):
+            return .ready
+
+        case .lookUp:
+            guard let callback = self.parentContext.tls13PreSharedKeySettings?.clientCallback else {
+                preconditionFailure("Client connections only look up TLS 1.3 pre-shared keys if there's a callback.")
+            }
+            let context = NIOTLS13PreSharedKeyClientContext(serverHostname: self.expectedHostname)
+            self.startTLS13PreSharedKeyLookup { promise in
+                callback(context, promise)
+            }
+            return .pending
+
+        case .wait:
+            return .pending
+
+        case .addCredentials(let credentials):
+            do {
+                try self.addTLS13PreSharedKeyCredentials(credentials)
+                return .ready
+            } catch {
+                return .failed(error)
+            }
+
+        case .withoutPreSharedKeys(.reject):
+            return .failed(
+                NIOSSLExtraError.invalidTLS13PreSharedKeyConfiguration(
+                    reason: "tls13PreSharedKeyClientCallback returned no pre-shared keys, but the policy is "
+                        + "preSharedKeyOnly"
+                )
+            )
+
+        case .fail(let error):
+            return .failed(error)
+        }
+    }
+
+    /// Calls the user callback via `invokeCallback`, and resumes the handshake when it completes the promise.
+    private func startTLS13PreSharedKeyLookup<Response: TLS13PreSharedKeyResponse>(
+        _ invokeCallback: (EventLoopPromise<Response>) -> Void
+    ) {
+        guard let eventLoop = self.eventLoop else {
+            preconditionFailure("Started a TLS 1.3 pre-shared key lookup without an event loop. Please file an issue.")
+        }
+
+        self.tls13PreSharedKeys.lookupStarted()
+        let promise = eventLoop.makePromise(of: Response.self)
+
+        // Attach our completion handling before we call out to user code.
+        promise.futureResult.assumeIsolated().whenComplete { result in
+            // Always resume on a later tick, to ensure we've suspended before we resume.
+            eventLoop.assumeIsolated().execute {
+                self.tls13PreSharedKeys.lookupCompleted(result.map(\.preSharedKeys))
+                self.parentHandler?.resumeHandshake()
+            }
+        }
+
+        invokeCallback(promise)
+    }
+
+    private func addTLS13PreSharedKeyCredentials(_ credentials: [TLS13PreSharedKeyCredential]) throws {
+        do {
+            for credential in credentials {
+                try self.add(credential)
+            }
+        } catch {
+            self.tls13PreSharedKeys.addingCredentialsFailed(error)
+            throw error
+        }
+    }
+
+    /// Records which TLS 1.3 pre-shared key, if any, was used to authenticate the connection.
+    ///
+    /// Must be called from the `SSL_CB_HANDSHAKE_DONE` info callback, as the selected credential is only
+    /// available while the handshake is in progress.
+    func recordNegotiatedTLS13PreSharedKey() {
+        self.withSelectedCredential { selectedCredential in
+            self.tls13PreSharedKeys.handshakeCompleted(selectedCredential: selectedCredential)
+        }
     }
 }
