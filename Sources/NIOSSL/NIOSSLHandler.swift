@@ -485,6 +485,11 @@ public class NIOSSLHandler: ChannelInboundHandler, ChannelOutboundHandler, Remov
                 context.fireErrorCaught(customContextError)
             }
 
+            // If there's a failed TLS 1.3 pre-shared key lookup, we fire both errors.
+            if let preSharedKeyError = self.connection.tls13PreSharedKeyLookupError {
+                context.fireErrorCaught(preSharedKeyError)
+            }
+
             context.fireErrorCaught(NIOSSLError.handshakeFailed(err))
             channelClose(context: context, reason: NIOSSLError.handshakeFailed(err))
         }

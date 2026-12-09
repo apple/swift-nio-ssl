@@ -12,6 +12,7 @@
 //
 //===----------------------------------------------------------------------===//
 
+@_implementationOnly import CNIOBoringSSL
 import NIOCore
 
 /// Tracks the TLS 1.3 external pre-shared keys of a single connection.
@@ -269,6 +270,11 @@ extension SSLConnection {
         self.tls13PreSharedKeys.negotiatedIdentity
     }
 
+    /// The error that stopped this connection setting up its TLS 1.3 pre-shared keys, if any.
+    internal var tls13PreSharedKeyLookupError: (any Error)? {
+        self.tls13PreSharedKeys.lookupError
+    }
+
     /// An error explaining why the TLS 1.3 pre-shared key settings of the parent context can't be used with this
     /// connection's role, if they can't.
     internal var tls13PreSharedKeyRoleError: NIOSSLExtraError? {
@@ -336,6 +342,80 @@ extension SSLConnection {
         }
     }
 
+    /// Runs the server-side TLS 1.3 pre-shared key lookup from the BoringSSL early callback.
+    ///
+    /// This may be called multiple times: when it returns `ssl_select_cert_retry`, the handshake is suspended and
+    /// BoringSSL calls it again when the handshake resumes.
+    @available(macOS 10.14.4, iOS 12.2, watchOS 5.2, tvOS 12.2, visionOS 1.0, *)
+    func selectTLS13PreSharedKeys(clientHello: borrowing ClientHello) -> ssl_select_cert_result_t {
+        switch self.tls13PreSharedKeys.preSharedKeysNeeded() {
+        case .lookUp:
+            return self.startServerTLS13PreSharedKeyLookup(clientHello: clientHello)
+
+        case .wait:
+            return ssl_select_cert_retry
+
+        case .addCredentials(let credentials):
+            do {
+                try self.addTLS13PreSharedKeyCredentials(credentials)
+                return ssl_select_cert_success
+            } catch {
+                return ssl_select_cert_error
+            }
+
+        case .withoutPreSharedKeys(let action):
+            return Self.selectCertificateResult(action)
+
+        case .fail:
+            return ssl_select_cert_error
+
+        case .proceed:
+            // BoringSSL runs the early callback once per handshake, including when it sends a HelloRetryRequest.
+            // If a BoringSSL update changes that, we want to know. In release builds, carrying on is safe: this
+            // result never authenticates a peer by itself, and only the credentials we already added can.
+            assertionFailure("BoringSSL ran the early callback again after the TLS 1.3 pre-shared key lookup finished.")
+            return ssl_select_cert_success
+        }
+    }
+
+    @available(macOS 10.14.4, iOS 12.2, watchOS 5.2, tvOS 12.2, visionOS 1.0, *)
+    private func startServerTLS13PreSharedKeyLookup(clientHello: borrowing ClientHello) -> ssl_select_cert_result_t {
+        guard let callback = self.parentContext.tls13PreSharedKeySettings?.serverCallback else {
+            preconditionFailure("The TLS 1.3 pre-shared key early callback is only installed if there's a callback.")
+        }
+
+        let extensions = clientHello.extensions
+
+        // Clients that don't offer TLS 1.3 can't use TLS 1.3 pre-shared keys. BoringSSL rejects them during version
+        // negotiation with the correct alert, so we leave the lookup idle.
+        guard let supportedVersions = extensions.supportedVersions, supportedVersions.offersTLS13 else {
+            return ssl_select_cert_success
+        }
+
+        guard let preSharedKey = extensions.preSharedKey else {
+            return Self.selectCertificateResult(self.tls13PreSharedKeys.lookupSkipped())
+        }
+
+        // If the pre_shared_key extension is malformed, BoringSSL rejects the ClientHello with the correct alert, so we
+        // leave that to BoringSSL rather than invoking the callback. BoringSSL also rejects it if the extension isn't
+        // the last one, but only after this callback, so we invoke the callback in that case.
+        guard let offeredIdentities = preSharedKey.offeredImportedIdentities else {
+            return ssl_select_cert_success
+        }
+        guard !offeredIdentities.isEmpty else {
+            return Self.selectCertificateResult(self.tls13PreSharedKeys.lookupSkipped())
+        }
+
+        let context = NIOTLS13PreSharedKeyServerContext(
+            offeredIdentities: offeredIdentities,
+            serverHostname: self.requestedServerHostname
+        )
+        self.startTLS13PreSharedKeyLookup { promise in
+            callback(context, promise)
+        }
+        return ssl_select_cert_retry
+    }
+
     /// Calls the user callback via `invokeCallback`, and resumes the handshake when it completes the promise.
     private func startTLS13PreSharedKeyLookup<Response: TLS13PreSharedKeyResponse>(
         _ invokeCallback: (EventLoopPromise<Response>) -> Void
@@ -367,6 +447,17 @@ extension SSLConnection {
         } catch {
             self.tls13PreSharedKeys.addingCredentialsFailed(error)
             throw error
+        }
+    }
+
+    private static func selectCertificateResult(
+        _ action: TLS13PreSharedKeyStateMachine.WithoutPreSharedKeys
+    ) -> ssl_select_cert_result_t {
+        switch action {
+        case .proceed:
+            return ssl_select_cert_success
+        case .reject:
+            return ssl_select_cert_error
         }
     }
 

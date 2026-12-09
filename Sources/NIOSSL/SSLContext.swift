@@ -254,6 +254,24 @@ private func clientPSKCallback(
     return UInt32(clientPSK.count)
 }
 
+/// The BoringSSL early callback, used by servers to look up TLS 1.3 pre-shared keys.
+private func tls13PreSharedKeySelectCertificateCallback(
+    clientHello: UnsafePointer<SSL_CLIENT_HELLO>?
+) -> ssl_select_cert_result_t {
+    guard let clientHello, let ssl = clientHello.pointee.ssl else {
+        preconditionFailure(
+            "SSL_CTX_set_select_certificate_cb was executed with an invalid client hello. Please file an issue."
+        )
+    }
+
+    guard #available(macOS 10.14.4, iOS 12.2, watchOS 5.2, tvOS 12.2, visionOS 1.0, *) else {
+        preconditionFailure("NIOSSLContext rejects TLS 1.3 pre-shared key server callbacks on this platform.")
+    }
+
+    let connection = SSLConnection.loadConnectionFromSSL(ssl)
+    return connection.selectTLS13PreSharedKeys(clientHello: ClientHello(borrowing: clientHello))
+}
+
 /// The BoringSSL info callback, used to record the selected TLS 1.3 pre-shared key.
 private func tls13PreSharedKeyInfoCallback(ssl: OpaquePointer?, type: CInt, value: CInt) {
     guard let ssl, type & SSL_CB_HANDSHAKE_DONE != 0 else {
@@ -513,8 +531,16 @@ public final class NIOSSLContext {
 
             // Configure TLS 1.3 pre-shared keys. Both clients and servers add them to each connection once their callback
             // has completed, so there's nothing to add to the context.
-            if tls13PreSharedKeySettings != nil {
+            if let tls13PreSharedKeySettings {
                 SSL_CTX_set_info_callback(context, tls13PreSharedKeyInfoCallback)
+
+                if tls13PreSharedKeySettings.serverCallback != nil {
+                    // Servers look up pre-shared keys from the ClientHello, in the early callback.
+                    SSL_CTX_set_select_certificate_cb(context, tls13PreSharedKeySelectCertificateCallback)
+
+                    // Tickets from PSK handshakes resume without re-checking the PSK, so we don't issue them.
+                    SSL_CTX_set_options(context, UInt32(SSL_OP_NO_TICKET))
+                }
             }
 
             // Add a key log callback.

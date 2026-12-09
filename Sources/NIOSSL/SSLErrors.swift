@@ -139,6 +139,10 @@ extension BoringSSLError {
             // This is a terrible hack: we can't add cases to this enum, so we can't represent
             // this directly. In all cases this should be the same as wantCertificateVerify, so we'll just use that.
             return .wantCertificateVerify
+        case SSL_ERROR_PENDING_CERTIFICATE:
+            // As above, we can't add a case for this. It's semantically equivalent to waiting for a certificate
+            // lookup, so we use that.
+            return .wantX509Lookup
         case SSL_ERROR_SSL:
             return .sslError(buildErrorStack())
         default:
