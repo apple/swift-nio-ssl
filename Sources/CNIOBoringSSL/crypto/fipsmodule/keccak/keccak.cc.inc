@@ -205,6 +205,10 @@ static void keccak_init(struct BORINGSSL_keccak_st *ctx,
       capacity_bytes = 512 / 8;
       required_out_len = 32;
       break;
+    case boringssl_sha3_384:
+      capacity_bytes = 768 / 8;
+      required_out_len = 48;
+      break;
     case boringssl_sha3_512:
       capacity_bytes = 1024 / 8;
       required_out_len = 64;
@@ -235,8 +239,9 @@ static void keccak_init(struct BORINGSSL_keccak_st *ctx,
 
 [[maybe_unused]] static bool keccak_can_parallel(
     enum boringssl_keccak_config_t config) {
-  return config == boringssl_sha3_256 || config == boringssl_sha3_512 ||
-         config == boringssl_shake128 || config == boringssl_shake256;
+  return config == boringssl_sha3_256 || config == boringssl_sha3_384 ||
+         config == boringssl_sha3_512 || config == boringssl_shake128 ||
+         config == boringssl_shake256;
 }
 
 static bool keccak_is_cshake(enum boringssl_keccak_config_t config) {
@@ -364,8 +369,11 @@ void bssl::BORINGSSL_keccak_absorb(struct BORINGSSL_keccak_st *ctx,
 // left_encode implements the integer encoding from NIST SP 800-185, section
 // 2.3.1.
 static size_t left_encode(uint8_t out[sizeof(size_t) + 1], size_t value) {
+  // Bound `num_bytes` by `sizeof(size_t)` explicitly. This is implied by the
+  // shift, but some versions of GCC cannot see this and warn about overflowing
+  // `out` in the loop below.
   size_t num_bytes = 1;
-  for (size_t v = value; v > 0xff; v >>= 8) {
+  while (num_bytes < sizeof(size_t) && (value >> (8 * num_bytes)) != 0) {
     num_bytes++;
   }
   out[0] = (uint8_t)num_bytes;
@@ -430,6 +438,7 @@ void bssl::BORINGSSL_cshake(uint8_t *out, size_t out_len, const uint8_t *in,
 static uint8_t keccak_terminator(struct BORINGSSL_keccak_st *ctx) {
   switch (ctx->config) {
     case boringssl_sha3_256:
+    case boringssl_sha3_384:
     case boringssl_sha3_512:
       return 0x06;
     case boringssl_shake128:

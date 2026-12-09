@@ -15,7 +15,7 @@
 #ifndef OPENSSL_HEADER_SSL_SPAN_H
 #define OPENSSL_HEADER_SSL_SPAN_H
 
-#include "CNIOBoringSSL_base.h"   // IWYU pragma: export
+#include "CNIOBoringSSL_base.h"  // IWYU pragma: export
 
 #if !defined(BORINGSSL_NO_CXX)
 
