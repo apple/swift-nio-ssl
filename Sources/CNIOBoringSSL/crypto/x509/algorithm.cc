@@ -18,6 +18,7 @@
 #include <CNIOBoringSSL_digest.h>
 #include <CNIOBoringSSL_err.h>
 #include <CNIOBoringSSL_evp.h>
+#include <CNIOBoringSSL_nid.h>
 #include <CNIOBoringSSL_obj.h>
 
 #include "internal.h"
@@ -30,8 +31,10 @@ using namespace bssl;
 // signature algorithm into a small enum and convert them to/from `EVP_PKEY_CTX`
 // and `X509_ALGOR`.
 
+namespace {
+
 // Restrict the digests that are allowed in X509 certificates
-static int x509_digest_nid_ok(const int digest_nid) {
+int x509_digest_nid_ok(const int digest_nid) {
   switch (digest_nid) {
     case NID_md4:
     case NID_md5:
@@ -39,6 +42,8 @@ static int x509_digest_nid_ok(const int digest_nid) {
   }
   return 1;
 }
+
+}  // namespace
 
 int bssl::x509_digest_sign_algorithm(EVP_MD_CTX *ctx, X509_ALGOR *algor) {
   EVP_PKEY *pkey = EVP_PKEY_CTX_get0_pkey(ctx->pctx);
@@ -74,6 +79,12 @@ int bssl::x509_digest_sign_algorithm(EVP_MD_CTX *ctx, X509_ALGOR *algor) {
     case EVP_PKEY_ML_DSA_87:
       algo_obj = OBJ_nid2obj(NID_ML_DSA_87);
       break;
+    case EVP_PKEY_SLH_DSA_SHA2_128S:
+      algo_obj = OBJ_nid2obj(NID_SLH_DSA_SHA2_128s);
+      break;
+    case EVP_PKEY_SLH_DSA_SHAKE_256F:
+      algo_obj = OBJ_nid2obj(NID_SLH_DSA_SHAKE_256f);
+      break;
   }
   if (algo_obj != nullptr) {
     return X509_ALGOR_set0(algor, algo_obj, V_ASN1_UNDEF, nullptr);
@@ -103,7 +114,7 @@ int bssl::x509_digest_sign_algorithm(EVP_MD_CTX *ctx, X509_ALGOR *algor) {
 }
 
 int bssl::x509_digest_verify_init(EVP_MD_CTX *ctx, const X509_ALGOR *sigalg,
-                                  EVP_PKEY *pkey) {
+                                  const EVP_PKEY *pkey) {
   // Convert the signature OID into digest and public key OIDs.
   int sigalg_nid = OBJ_obj2nid(sigalg->algorithm);
   int digest_nid, pkey_nid;
@@ -133,9 +144,11 @@ int bssl::x509_digest_verify_init(EVP_MD_CTX *ctx, const X509_ALGOR *sigalg,
       return x509_rsa_pss_to_ctx(ctx, sigalg, pkey);
     }
     if (sigalg_nid == NID_ED25519 || sigalg_nid == NID_ML_DSA_44 ||
-        sigalg_nid == NID_ML_DSA_65 || sigalg_nid == NID_ML_DSA_87) {
-      // These algorithms require that parameters be absent (Ed25519: RFC 8410
-      // section 3, ML-DSA: RFC 9881 section 2).
+        sigalg_nid == NID_ML_DSA_65 || sigalg_nid == NID_ML_DSA_87 ||
+        sigalg_nid == NID_SLH_DSA_SHA2_128s ||
+        sigalg_nid == NID_SLH_DSA_SHAKE_256f) {
+      // Ed25519 in RFC 8410 Section 3, ML-DSA in RFC 9881 Section 2, and
+      // SLH-DSA in RFC 9909 Section 3 require absent parameters.
       if (sigalg->parameter != nullptr) {
         OPENSSL_PUT_ERROR(X509, X509_R_INVALID_PARAMETER);
         return 0;
@@ -148,10 +161,13 @@ int bssl::x509_digest_verify_init(EVP_MD_CTX *ctx, const X509_ALGOR *sigalg,
 
   // The parameter should be an explicit NULL for RSA and omitted for ECDSA. For
   // compatibility, we allow either for both algorithms. See b/167375496.
+  // HashSLH-DSA requires absent parameters in RFC 9909 Section 3.
   //
   // TODO(davidben): Chromium's verifier allows both forms for RSA, but enforces
   // ECDSA more strictly. Align with Chromium and add a flag for b/167375496.
-  if (sigalg->parameter != nullptr && sigalg->parameter->type != V_ASN1_NULL) {
+  if (sigalg->parameter != nullptr &&
+      (sigalg_nid == NID_SLH_DSA_SHA2_128s_WITH_SHA256 ||
+       sigalg->parameter->type != V_ASN1_NULL)) {
     OPENSSL_PUT_ERROR(X509, X509_R_INVALID_PARAMETER);
     return 0;
   }
