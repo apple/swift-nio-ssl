@@ -472,7 +472,7 @@ internal struct CustomVerifyManager {
         self.failureAlert = nil
     }
 
-    init(callback: @escaping InternalCallback, failureAlert: UInt8? = nil) {
+    init(callback: @escaping InternalCallback, failureAlert: UInt8) {
         self.callback = .internal(callback)
         self.failureAlert = failureAlert
     }

@@ -624,7 +624,7 @@ public final class NIOSSLContext {
                             $0.fail(error)
                         }
                     },
-                    failureAlert: CNIOBoringSSLShims_SSL_AD_BAD_CERTIFICATE()
+                    failureAlert: UInt8(SSL_AD_BAD_CERTIFICATE)
                 )
             )
         case .some(.certificates), .some(.file):
