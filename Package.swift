@@ -22,7 +22,7 @@ import PackageDescription
 // Sources/CNIOBoringSSL directory. The source repository is at
 // https://boringssl.googlesource.com/boringssl.
 //
-// BoringSSL Commit: 8eb25be6fa18d475291122887a7bccd3762ff236
+// BoringSSL Commit: f4fa657fc07c4a3741fc0bfd03905d7c84d147af
 
 /// This function generates the dependencies we want to express.
 ///

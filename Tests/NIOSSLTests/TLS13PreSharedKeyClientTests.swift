@@ -22,8 +22,8 @@ import Testing
 
 /// Tests of clients using TLS 1.3 pre-shared keys.
 ///
-/// The servers here use certificates, or have their pre-shared keys added straight to BoringSSL, so these tests don't
-/// depend on NIOSSL's server support.
+/// Most of the servers here use certificates, or have their pre-shared keys added straight to BoringSSL, so these tests
+/// don't depend on NIOSSL's server support.
 @Suite
 struct TLS13PreSharedKeyClientTests {
     /// Asserts that the client failed with an error that `matches` before sending anything to the server.
@@ -130,6 +130,35 @@ struct TLS13PreSharedKeyClientTests {
         handshake.interact()
         assertClientPSKHandshake(handshake, identity: key.identity)
         #expect(try handshake.b2b.server.readInbound(as: ByteBuffer.self) == ByteBuffer(string: "early ping"))
+    }
+
+    @Test
+    func testReadsWhileClientCallbackPendingKeepWaiting() throws {
+        // A server must not send anything before the ClientHello, but if one does, the client must keep waiting for
+        // its keys rather than start the handshake without them.
+        let key = makePSK("client-1")
+        let deferred = DeferredClientCallback()
+        let serverRecorder = ServerCallbackRecorder(returning: [key])
+        let handshake = try InMemoryHandshake(
+            client: pskClientConfiguration(deferred.callback),
+            server: pskServerConfiguration(serverRecorder.callback)
+        )
+        try handshake.activate()
+        let promise = try #require(deferred.pendingPromise)
+
+        try handshake.b2b.client.writeInbound(ByteBuffer(bytes: [0x14, 0x03, 0x03, 0x00, 0x01, 0x01]))
+        handshake.b2b.run()
+        #expect(try handshake.b2b.client.readOutbound(as: IOData.self) == nil)
+        #expect(handshake.clientErrors.errors.isEmpty, "\(handshake.clientErrors.text)")
+
+        // Once the keys arrive, the client offers them. Clients only ignore ChangeCipherSpec records after the
+        // ServerHello, so the record from earlier then fails the handshake.
+        promise.succeed(.init(preSharedKeys: [key]))
+        handshake.interact()
+        #expect(serverRecorder.invocations.map(\.offeredIdentities) == [[key.identity]])
+        #expect(!handshake.clientCompletion.handshakeSucceeded)
+        #expect(!handshake.serverCompletion.handshakeSucceeded)
+        #expect(handshake.clientErrors.text.contains("UNEXPECTED_RECORD"), "\(handshake.clientErrors.text)")
     }
 
     @Test

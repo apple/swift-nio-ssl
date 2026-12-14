@@ -37,13 +37,19 @@
 #   1. Run this script in the package root. It will place
 #      a local copy of the BoringSSL sources in Sources/CNIOBoringSSL.
 #      Any prior contents of Sources/CNIOBoringSSL will be deleted.
+#   2. The CMakeLists.txt files are regenerated with swift-nio's
+#      scripts/update-cmake-lists.sh, the script CI's "Check cmake lists"
+#      job runs. This needs a clone of https://github.com/apple/swift-nio,
+#      by default at ../swift-nio; set SWIFT_NIO_CHECKOUT to use another.
+#      CI uses that script from swift-nio's main branch, so keep the clone
+#      up to date.
 #
 set -eou pipefail
 
 HERE=$(pwd)
 DSTROOT=Sources/CNIOBoringSSL
-TMPDIR=$(mktemp -d /tmp/.workingXXXXXX)
-SRCROOT="${TMPDIR}/src/boringssl.googlesource.com/boringssl"
+SWIFT_NIO_CHECKOUT="${SWIFT_NIO_CHECKOUT:-${HERE}/../swift-nio}"
+UPDATE_CMAKE_LISTS="${SWIFT_NIO_CHECKOUT}/scripts/update-cmake-lists.sh"
 
 # This function handles mangling the symbols in BoringSSL.
 function mangle_symbols {
@@ -57,13 +63,51 @@ function mangle_symbols {
     done <   <(find "$DSTROOT" -name "*.S" -print0)
 }
 
+# Prints the update_cmake_lists_config JSON from the CI workflow, so this
+# script and CI always agree on which targets get updated. The value is a YAML
+# block scalar: it ends at the first non-blank line indented less than its
+# first line.
+function cmake_lists_config {
+    local config
+    config=$(awk '
+        /update_cmake_lists_config: *>-/ { in_block = 1; next }
+        !in_block || /^[[:space:]]*$/ { next }
+        {
+            match($0, /^ */)
+            if (block_indent == "") block_indent = RLENGTH
+            if (RLENGTH < block_indent) exit
+            print
+        }
+    ' "$HERE/.github/workflows/pull_request.yml")
+
+    if ! jq -e '.targets | length > 0' <<< "$config" > /dev/null 2>&1; then
+        echo "Could not read update_cmake_lists_config from .github/workflows/pull_request.yml" >&2
+        return 1
+    fi
+    jq -c . <<< "$config"
+}
+
+# Regenerates the source lists in the CMakeLists.txt files. The update script
+# logs every file it finds, so its output is only shown if it fails.
+function update_cmake_lists {
+    local config output
+    config=$(cmake_lists_config)
+    if ! output=$(cd "$HERE" && CONFIG_JSON="$config" bash "$UPDATE_CMAKE_LISTS" 2>&1); then
+        echo "$output"
+        echo "Updating the CMakeLists.txt files failed; see above" >&2
+        return 1
+    fi
+}
+
 case "$(uname -s)" in
     Darwin)
         sed=gsed
+        gfind=gfind
         ;;
     *)
 	# shellcheck disable=SC2209
         sed=sed
+        gfind="find"
         ;;
 esac
 
@@ -73,6 +117,35 @@ if ! hash ${sed} 2>/dev/null; then
     echo "On macOS: brew install gnu-sed"
     exit 43
 fi
+
+# update-cmake-lists.sh needs GNU find (for -printf) and jq.
+if ! hash ${gfind} 2>/dev/null; then
+    echo "You need find \"${gfind}\" to run this script ..."
+    echo
+    echo "On macOS: brew install findutils"
+    exit 44
+fi
+
+if ! hash jq 2>/dev/null; then
+    echo "You need jq to run this script ..."
+    echo
+    echo "On macOS: brew install jq"
+    exit 45
+fi
+
+if [ ! -f "$UPDATE_CMAKE_LISTS" ]; then
+    echo "Could not find swift-nio's update-cmake-lists.sh at ${UPDATE_CMAKE_LISTS}"
+    echo
+    echo "Clone https://github.com/apple/swift-nio next to this repository,"
+    echo "or set SWIFT_NIO_CHECKOUT to the path of an existing clone."
+    exit 46
+fi
+
+# Fail now, not after the clone, if the CI config can't be read.
+cmake_lists_config > /dev/null
+
+WORKING_DIR=$(mktemp -d /tmp/.workingXXXXXX)
+SRCROOT="${WORKING_DIR}/src/boringssl.googlesource.com/boringssl"
 
 echo "REMOVING any previously-vendored BoringSSL code"
 rm -rf $DSTROOT/include
@@ -337,8 +410,11 @@ echo "RECORDING BoringSSL revision"
 $sed -i -e "s/BoringSSL Commit: [0-9a-f]\+/BoringSSL Commit: ${BORINGSSL_REVISION}/" "$HERE/Package"*.swift
 echo "This directory is derived from BoringSSL cloned from https://boringssl.googlesource.com/boringssl at revision ${BORINGSSL_REVISION}" > "$DSTROOT/hash.txt"
 
+echo "UPDATING CMakeLists.txt files using swift-nio@$(git -C "$SWIFT_NIO_CHECKOUT" rev-parse --short HEAD 2>/dev/null || echo unknown)"
+update_cmake_lists
+
 echo "CLEANING temporary directory"
-rm -rf "${TMPDIR}"
+rm -rf "${WORKING_DIR}"
 
 echo "CHECKING symbol prefixing"
 # No --build-system: the check looks at hidden symbols too, so native and

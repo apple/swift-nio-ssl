@@ -15,7 +15,7 @@
 #ifndef OPENSSL_HEADER_RSA_H
 #define OPENSSL_HEADER_RSA_H
 
-#include "CNIOBoringSSL_base.h"   // IWYU pragma: export
+#include "CNIOBoringSSL_base.h"  // IWYU pragma: export
 
 #include "CNIOBoringSSL_engine.h"
 #include "CNIOBoringSSL_ex_data.h"
@@ -64,6 +64,11 @@ OPENSSL_EXPORT void RSA_free(RSA *rsa);
 // RSA_up_ref increments the reference count of `rsa` and returns one. It does
 // not mutate `rsa` for thread-safety purposes and may be used concurrently.
 OPENSSL_EXPORT int RSA_up_ref(RSA *rsa);
+
+// RSA_dup_ref increments the reference count of `rsa` and returns the same
+// handle. It does not mutate `rsa` for thread-safety purposes and may be used
+// concurrently.
+OPENSSL_EXPORT RSA *RSA_dup_ref(const RSA *rsa);
 
 
 // Properties.
@@ -194,7 +199,7 @@ OPENSSL_EXPORT int RSA_generate_key_ex(RSA *rsa, int bits, const BIGNUM *e,
 
 // RSA_generate_key_fips behaves like `RSA_generate_key_ex` but performs
 // additional checks for FIPS compliance. The public exponent is always 65537
-// and `bits` must be either 2048 or 3072.
+// and `bits` must be one of 2048, 3072 and 4096.
 OPENSSL_EXPORT int RSA_generate_key_fips(RSA *rsa, int bits, BN_GENCB *cb);
 
 
@@ -832,7 +837,7 @@ extern "C++" {
 BSSL_NAMESPACE_BEGIN
 
 BORINGSSL_MAKE_DELETER(RSA, RSA_free)
-BORINGSSL_MAKE_UP_REF(RSA, RSA_up_ref)
+BORINGSSL_MAKE_UP_REF(RSA, RSA_dup_ref)
 
 BSSL_NAMESPACE_END
 

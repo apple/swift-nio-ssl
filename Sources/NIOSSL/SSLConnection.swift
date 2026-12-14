@@ -91,6 +91,10 @@ internal final class SSLConnection {
     func setAcceptState() {
         SSL_set_accept_state(ssl)
         self.role = .server
+        self.tls13PreSharedKeys = TLS13PreSharedKeyStateMachine(
+            settings: self.parentContext.tls13PreSharedKeySettings,
+            role: .server
+        )
     }
 
     /// Configures this as a client connection.
@@ -604,6 +608,13 @@ extension SSLConnection {
     /// Adds a TLS 1.3 pre-shared key credential to this connection. BoringSSL takes its own reference to it.
     func add(_ credential: TLS13PreSharedKeyCredential) throws {
         try credential.add(toConnection: self.ssl)
+    }
+
+    /// The hostname the client sent in the Server Name Indication extension, if any.
+    ///
+    /// Only meaningful on server connections, once the ClientHello has arrived.
+    var requestedServerHostname: String? {
+        SSL_get_servername(self.ssl, TLSEXT_NAMETYPE_host_name).map { String(cString: $0) }
     }
 
     /// Calls `body` with the credential BoringSSL selected for the handshake.

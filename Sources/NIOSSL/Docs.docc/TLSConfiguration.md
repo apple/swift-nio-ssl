@@ -8,6 +8,8 @@
 - ``makeClientConfiguration()``
 - ``makeServerConfiguration(certificateChain:privateKey:)``
 - ``makePreSharedKeyConfiguration()``
+- ``makeTLS13PreSharedKeyClientConfiguration(preSharedKeyCallback:)``
+- ``makeTLS13PreSharedKeyServerConfiguration(preSharedKeyCallback:)``
 
 ### Inspecting a configuration
 
@@ -40,6 +42,12 @@
 - ``pskServerProvider``
 - ``pskClientCallback``
 - ``pskServerCallback``
+
+### Inspecting TLS 1.3 pre-shared key configurations
+
+- ``tls13PreSharedKeyClientCallback``
+- ``tls13PreSharedKeyServerCallback``
+- ``tls13PreSharedKeyPolicy``
 
 ### Comparing and Hashing TLS configurations
 

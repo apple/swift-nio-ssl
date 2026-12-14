@@ -41,6 +41,7 @@ extern "C" {
 
 // The following constants are KEM identifiers.
 #define EVP_HPKE_DHKEM_P256_HKDF_SHA256 0x0010
+#define EVP_HPKE_DHKEM_P384_HKDF_SHA384 0x0011
 #define EVP_HPKE_DHKEM_X25519_HKDF_SHA256 0x0020
 #define EVP_HPKE_XWING 0x647a
 #define EVP_HPKE_MLKEM768 0x0041
@@ -51,9 +52,15 @@ extern "C" {
 // `EVP_HPKE_KDF` selection.
 OPENSSL_EXPORT const EVP_HPKE_KEM *EVP_hpke_x25519_hkdf_sha256(void);
 OPENSSL_EXPORT const EVP_HPKE_KEM *EVP_hpke_p256_hkdf_sha256(void);
+OPENSSL_EXPORT const EVP_HPKE_KEM *EVP_hpke_p384_hkdf_sha384(void);
 OPENSSL_EXPORT const EVP_HPKE_KEM *EVP_hpke_xwing(void);
 OPENSSL_EXPORT const EVP_HPKE_KEM *EVP_hpke_mlkem768(void);
 OPENSSL_EXPORT const EVP_HPKE_KEM *EVP_hpke_mlkem1024(void);
+
+// EVP_kem_dhkem_* implement DHKEM variants defined in RFC 9180.
+OPENSSL_EXPORT const EVP_KEM *EVP_kem_dhkem_p256_hkdf_sha256(void);
+OPENSSL_EXPORT const EVP_KEM *EVP_kem_dhkem_p384_hkdf_sha384(void);
+OPENSSL_EXPORT const EVP_KEM *EVP_kem_dhkem_x25519_hkdf_sha256(void);
 
 // EVP_HPKE_KEM_id returns the HPKE KEM identifier for `kem`, which
 // will be one of the `EVP_HPKE_KEM_*` constants.
@@ -82,6 +89,10 @@ OPENSSL_EXPORT size_t EVP_HPKE_KEM_private_key_len(const EVP_HPKE_KEM *kem);
 // EVP_HPKE_KEM_enc_len returns the length of the "enc", the encapsulated shared
 // secret, for `kem`. This value will be at most `EVP_HPKE_MAX_ENC_LENGTH`.
 OPENSSL_EXPORT size_t EVP_HPKE_KEM_enc_len(const EVP_HPKE_KEM *kem);
+
+// EVP_HPKE_KEM_shared_secret_len returns the length of the shared secret
+// produced by `kem`.
+OPENSSL_EXPORT size_t EVP_HPKE_KEM_shared_secret_len(const EVP_HPKE_KEM *kem);
 
 // The following constants are KDF identifiers.
 #define EVP_HPKE_HKDF_SHA256 0x0001
@@ -251,7 +262,7 @@ OPENSSL_EXPORT int EVP_HPKE_CTX_setup_sender(
 // EVP_HPKE_CTX_setup_sender_with_seed_for_testing behaves like
 // `EVP_HPKE_CTX_setup_sender`, but takes a seed to behave deterministically.
 // The seed's format depends on `kem`. For X25519, it is the sender's
-// ephemeral private key. For P256, it's an HKDF input.
+// ephemeral private key. For P-256 and P-384, it's an HKDF input.
 OPENSSL_EXPORT int EVP_HPKE_CTX_setup_sender_with_seed_for_testing(
     EVP_HPKE_CTX *ctx, uint8_t *out_enc, size_t *out_enc_len, size_t max_enc,
     const EVP_HPKE_KEM *kem, const EVP_HPKE_KDF *kdf, const EVP_HPKE_AEAD *aead,
@@ -271,6 +282,25 @@ OPENSSL_EXPORT int EVP_HPKE_CTX_setup_recipient(
     const EVP_HPKE_AEAD *aead, const uint8_t *enc, size_t enc_len,
     const uint8_t *info, size_t info_len);
 
+// EVP_HPKE_CTX_setup_recipient_with_shared_secret behaves like
+// `EVP_HPKE_CTX_setup_recipient`, but takes the shared secret explicitly.
+//
+// WARNING: `shared_secret` must be the result of decapsulating the sender's
+// `enc` value with the recipient's private key. Using the wrong shared secret
+// will result in an `EVP_HPKE_CTX` that cannot decrypt the sender's messages.
+// Additionally, an attacker with knowledge of `shared_secret` will be able to
+// decrypt and forge encrypted messages.
+//
+// It returns one on success and zero on error.
+//
+// On success, callers may call `EVP_HPKE_CTX_open` to decrypt messages from the
+// sender. Callers must then call `EVP_HPKE_CTX_cleanup` when done. On failure,
+// calling `EVP_HPKE_CTX_cleanup` is safe, but not required.
+OPENSSL_EXPORT int EVP_HPKE_CTX_setup_recipient_with_shared_secret(
+    EVP_HPKE_CTX *ctx, const EVP_HPKE_KEM *kem, const EVP_HPKE_KDF *kdf,
+    const EVP_HPKE_AEAD *aead, const uint8_t *shared_secret,
+    size_t shared_secret_len, const uint8_t *info, size_t info_len);
+
 // EVP_HPKE_CTX_setup_auth_sender implements the SetupAuthS HPKE operation. It
 // behaves like `EVP_HPKE_CTX_setup_sender` but authenticates the resulting
 // context with `key`.
@@ -283,7 +313,7 @@ OPENSSL_EXPORT int EVP_HPKE_CTX_setup_auth_sender(
 // EVP_HPKE_CTX_setup_auth_sender_with_seed_for_testing behaves like
 // `EVP_HPKE_CTX_setup_auth_sender`, but takes a seed to behave
 // deterministically. The seed's format depends on `kem`. For X25519, it is the
-// sender's ephemeral private key. For P256, it's an HKDF input.
+// sender's ephemeral private key. For P-256 and P-384, it's an HKDF input.
 OPENSSL_EXPORT int EVP_HPKE_CTX_setup_auth_sender_with_seed_for_testing(
     EVP_HPKE_CTX *ctx, uint8_t *out_enc, size_t *out_enc_len, size_t max_enc,
     const EVP_HPKE_KEY *key, const EVP_HPKE_KDF *kdf, const EVP_HPKE_AEAD *aead,
@@ -393,14 +423,6 @@ struct evp_hpke_ctx_st {
 
 struct evp_hpke_key_st {
   const EVP_HPKE_KEM *kem;
-  uint8_t private_key[EVP_HPKE_MAX_PRIVATE_KEY_LENGTH];
-  uint8_t public_key[EVP_HPKE_MAX_PUBLIC_KEY_LENGTH];
-
-  // `pkey`, if non-null, takes precedence over `private_key` and `public_key`,
-  // which are left unused. Otherwise `private_key` and `public_key` are used
-  // instead.
-  // TODO(crbug.com/535883377): Unify EVP_HPKE_KEM and EVP_KEM for all supported
-  // HPKE KEMs.
   EVP_PKEY *pkey;
 };
 

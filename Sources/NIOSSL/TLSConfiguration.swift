@@ -453,7 +453,7 @@ public struct TLSConfiguration {
     /// A configuration may set both this and ``tls13PreSharedKeyServerCallback``, to be used by both clients and
     /// servers. If it only sets ``tls13PreSharedKeyServerCallback``, it can't be used by clients. This is distinct from
     /// the TLS 1.2 PSK support provided by ``pskClientProvider``.
-    internal var tls13PreSharedKeyClientCallback: NIOTLS13PreSharedKeyClientCallback? = nil
+    public var tls13PreSharedKeyClientCallback: NIOTLS13PreSharedKeyClientCallback? = nil
 
     /// The callback a server uses to look up TLS 1.3 external pre-shared keys offered by a client.
     ///
@@ -470,13 +470,13 @@ public struct TLSConfiguration {
     /// A configuration may set both this and ``tls13PreSharedKeyClientCallback``, to be used by both clients and
     /// servers. If it only sets ``tls13PreSharedKeyClientCallback``, it can't be used by servers. This is distinct from
     /// the TLS 1.2 PSK support provided by ``pskServerProvider``.
-    internal var tls13PreSharedKeyServerCallback: NIOTLS13PreSharedKeyServerCallback? = nil
+    public var tls13PreSharedKeyServerCallback: NIOTLS13PreSharedKeyServerCallback? = nil
 
     /// Which kinds of handshake a peer configured with TLS 1.3 pre-shared keys accepts.
     ///
     /// Has no effect unless ``tls13PreSharedKeyClientCallback`` or ``tls13PreSharedKeyServerCallback`` is set.
     /// Defaults to ``NIOTLS13PreSharedKeyPolicy/preSharedKeyOnly``.
-    internal var tls13PreSharedKeyPolicy: NIOTLS13PreSharedKeyPolicy = .preSharedKeyOnly
+    public var tls13PreSharedKeyPolicy: NIOTLS13PreSharedKeyPolicy = .preSharedKeyOnly
 
     /// The application protocols to use in the connection. Should be an ordered list of ASCII
     /// strings representing the ALPN identifiers of the protocols to negotiate. For clients,
@@ -801,7 +801,7 @@ extension TLSConfiguration {
     /// ``NIOTLS13PreSharedKeyPolicy/preSharedKeyOrCertificate``.
     ///
     /// - parameter preSharedKeyCallback: The callback used to choose the pre-shared keys to offer to each server.
-    internal static func makeTLS13PreSharedKeyClientConfiguration(
+    public static func makeTLS13PreSharedKeyClientConfiguration(
         preSharedKeyCallback: @escaping NIOTLS13PreSharedKeyClientCallback
     ) -> TLSConfiguration {
         var configuration = TLSConfiguration.makeClientConfiguration()
@@ -818,7 +818,7 @@ extension TLSConfiguration {
     /// handshakes (``NIOTLS13PreSharedKeyPolicy/preSharedKeyOnly``).
     ///
     /// - parameter preSharedKeyCallback: The callback used to look up the pre-shared keys offered by clients.
-    internal static func makeTLS13PreSharedKeyServerConfiguration(
+    public static func makeTLS13PreSharedKeyServerConfiguration(
         preSharedKeyCallback: @escaping NIOTLS13PreSharedKeyServerCallback
     ) -> TLSConfiguration {
         var configuration = TLSConfiguration.makePreSharedKeyConfiguration()

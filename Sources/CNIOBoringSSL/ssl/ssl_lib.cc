@@ -270,10 +270,6 @@ OPENSSL_timeval ssl_ctx_get_current_time(const SSLContext *ctx) {
 #endif
 }
 
-void SSL_CTX_set_handoff_mode(SSL_CTX *ctx, bool on) {
-  FromOpaque(ctx)->handoff = on;
-}
-
 static bool ssl_can_renegotiate(const SSLImpl *ssl) {
   if (ssl->server || SSL_is_dtls(ssl)) {
     return false;
@@ -314,14 +310,6 @@ static void ssl_maybe_shed_handshake_config(SSLImpl *ssl) {
   }
 
   ssl->config.reset();
-}
-
-void SSL_set_handoff_mode(SSL *ssl, bool on) {
-  auto *ssl_impl = FromOpaque(ssl);
-  if (!ssl_impl->config) {
-    return;
-  }
-  ssl_impl->config->handoff = on;
 }
 
 bool SSL_get_traffic_secrets(const SSL *ssl,
@@ -381,11 +369,9 @@ bssl::SSLContext::SSLContext(const SSL_METHOD *ssl_method)
       signed_cert_timestamps_enabled(false),
       channel_id_enabled(false),
       grease_enabled(false),
-      grease_sigalgs_enabled(false),
       permute_extensions(false),
       allow_unknown_alpn_protos(false),
       false_start_allowed_without_alpn(false),
-      handoff(false),
       enable_early_data(false),
       resumption_across_names_enabled(false) {
   CRYPTO_new_ex_data(&ex_data);
@@ -451,6 +437,13 @@ SSL_CTX *SSL_CTX_new(const SSL_METHOD *method) {
 int SSL_CTX_up_ref(SSL_CTX *ctx) {
   FromOpaque(ctx)->UpRefInternal();
   return 1;
+}
+
+SSL_CTX *SSL_CTX_dup_ref(const SSL_CTX *ctx) {
+  if (ctx == nullptr) {
+    return nullptr;
+  }
+  return FromOpaque(ctx)->DupRefInternal();
 }
 
 void SSL_CTX_free(SSL_CTX *ctx) {
@@ -559,7 +552,6 @@ SSL *SSL_new(SSL_CTX *ctx) {
   ssl->config->signed_cert_timestamps_enabled =
       ctx_impl->signed_cert_timestamps_enabled;
   ssl->config->ocsp_stapling_enabled = ctx_impl->ocsp_stapling_enabled;
-  ssl->config->handoff = ctx_impl->handoff;
   ssl->quic_method = ctx_impl->quic_method;
 
   if (!ssl->method->ssl_new(ssl.get()) ||
@@ -578,7 +570,6 @@ SSL_CONFIG::SSL_CONFIG(SSLImpl *ssl_arg)
       ocsp_stapling_enabled(false),
       channel_id_enabled(false),
       retain_only_sha256_of_client_certs(false),
-      handoff(false),
       shed_handshake_config(false),
       jdk11_workaround(false),
       quic_use_legacy_codepoint(false),
@@ -1243,8 +1234,6 @@ int SSL_get_error(const SSL *ssl, int ret_code) {
   switch (ssl_impl->s3->rwstate) {
     case SSL_ERROR_PENDING_SESSION:
     case SSL_ERROR_PENDING_CERTIFICATE:
-    case SSL_ERROR_HANDOFF:
-    case SSL_ERROR_HANDBACK:
     case SSL_ERROR_WANT_X509_LOOKUP:
     case SSL_ERROR_WANT_PRIVATE_KEY_OPERATION:
     case SSL_ERROR_PENDING_TICKET:
@@ -1331,10 +1320,6 @@ const char *SSL_error_description(int err) {
       return "EARLY_DATA_REJECTED";
     case SSL_ERROR_WANT_CERTIFICATE_VERIFY:
       return "WANT_CERTIFICATE_VERIFY";
-    case SSL_ERROR_HANDOFF:
-      return "HANDOFF";
-    case SSL_ERROR_HANDBACK:
-      return "HANDBACK";
     case SSL_ERROR_WANT_RENEGOTIATE:
       return "WANT_RENEGOTIATE";
     case SSL_ERROR_HANDSHAKE_HINTS_READY:
@@ -2630,7 +2615,7 @@ int SSL_enable_tls_channel_id(SSL *ssl) {
   return 1;
 }
 
-int SSL_CTX_set1_tls_channel_id(SSL_CTX *ctx, EVP_PKEY *private_key) {
+int SSL_CTX_set1_tls_channel_id(SSL_CTX *ctx, const EVP_PKEY *private_key) {
   if (EVP_PKEY_get_ec_curve_nid(private_key) != NID_X9_62_prime256v1) {
     OPENSSL_PUT_ERROR(SSL, SSL_R_CHANNEL_ID_NOT_P256);
     return 0;
@@ -2640,7 +2625,7 @@ int SSL_CTX_set1_tls_channel_id(SSL_CTX *ctx, EVP_PKEY *private_key) {
   return 1;
 }
 
-int SSL_set1_tls_channel_id(SSL *ssl, EVP_PKEY *private_key) {
+int SSL_set1_tls_channel_id(SSL *ssl, const EVP_PKEY *private_key) {
   auto *ssl_impl = FromOpaque(ssl);
   if (!ssl_impl->config) {
     return 0;
@@ -2775,7 +2760,7 @@ int SSL_get_shutdown(const SSL *ssl) {
 
 SSL_CTX *SSL_get_SSL_CTX(const SSL *ssl) { return FromOpaque(ssl)->ctx.get(); }
 
-SSL_CTX *SSL_set_SSL_CTX(SSL *ssl, SSL_CTX *ctx) {
+SSL_CTX *SSL_set_SSL_CTX(SSL *ssl, const SSL_CTX *ctx) {
   auto *ssl_impl = FromOpaque(ssl);
   if (!ssl_impl->config) {
     return nullptr;
@@ -3324,10 +3309,6 @@ void SSL_CTX_set_grease_enabled(SSL_CTX *ctx, int enabled) {
   FromOpaque(ctx)->grease_enabled = !!enabled;
 }
 
-void SSL_CTX_set_grease_sigalgs_enabled(SSL_CTX *ctx, int enabled) {
-  FromOpaque(ctx)->grease_sigalgs_enabled = !!enabled;
-}
-
 void SSL_CTX_set_permute_extensions(SSL_CTX *ctx, int enabled) {
   FromOpaque(ctx)->permute_extensions = !!enabled;
 }
@@ -3577,381 +3558,290 @@ int SSL_set1_curves_list(SSL *ssl, const char *curves) {
   return SSL_set1_groups_list(ssl, curves);
 }
 
-namespace fips202205 {
-
-// (References are to SP 800-52r2):
-
-// Section 3.4.2.2
-// "at least one of the NIST-approved curves, P-256 (secp256r1) and P384
-// (secp384r1), shall be supported as described in RFC 8422."
+// The following functions implement the compliance policies. The `SSL_CTX`
+// versions are the replacement code documented for each policy in
+// <openssl/ssl_deprecated.h>, and the `SSL` versions are the same code using
+// the corresponding `SSL` functions.
 //
-// Section 3.3.1
-// "The server shall be configured to only use cipher suites that are
-// composed entirely of NIST approved algorithms"
-static const uint16_t kGroups[] = {SSL_GROUP_SECP256R1, SSL_GROUP_SECP384R1};
+// TODO(crbug.com/574464202): Remove the compliance policies below once callers
+// have migrated to configuring these parameters directly.
 
-static const uint16_t kSigAlgs[] = {
-    SSL_SIGN_RSA_PKCS1_SHA256,
-    SSL_SIGN_RSA_PKCS1_SHA384,
-    SSL_SIGN_RSA_PKCS1_SHA512,
-    // Table 4.1:
-    // "The curve should be P-256 or P-384"
-    SSL_SIGN_ECDSA_SECP256R1_SHA256,
-    SSL_SIGN_ECDSA_SECP384R1_SHA384,
-    SSL_SIGN_RSA_PSS_RSAE_SHA256,
-    SSL_SIGN_RSA_PSS_RSAE_SHA384,
-    SSL_SIGN_RSA_PSS_RSAE_SHA512,
-};
-
-static const char kTLS12Ciphers[] =
-    "TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256:"
-    "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256:"
-    "TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384:"
-    "TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384";
-
-static const uint16_t kTLS13Ciphers[] = {
-    SSL_CIPHER_AES_128_GCM_SHA256,
-    SSL_CIPHER_AES_256_GCM_SHA384,
-};
-static const bool kTLS13CiphersInGroup[] = {
-    true,
-    false,
-};
-
-static int Configure(SSLContext *ctx) {
-  ctx->compliance_policy = ssl_compliance_policy_fips_202205;
-
-  return
-      // Section 3.1:
-      // "Servers that support government-only applications shall be
-      // configured to use TLS 1.2 and should be configured to use TLS 1.3
-      // as well. These servers should not be configured to use TLS 1.1 and
-      // shall not use TLS 1.0, SSL 3.0, or SSL 2.0.
-      SSL_CTX_set_min_proto_version(ctx, TLS1_2_VERSION) &&
-      SSL_CTX_set_max_proto_version(ctx, TLS1_3_VERSION) &&
-      // Sections 3.3.1.1.1 and 3.3.1.1.2 are ambiguous about whether
-      // HMAC-SHA-1 cipher suites are permitted with TLS 1.2. However, later the
-      // Encrypt-then-MAC extension is required for all CBC cipher suites and so
-      // it's easier to drop them.
-      SSL_CTX_set_strict_cipher_list(ctx, kTLS12Ciphers) &&
-      ctx->tls13_cipher_list.Init(Span(kTLS13Ciphers),
-                                  Span(kTLS13CiphersInGroup)) &&
-      SSL_CTX_set1_group_ids(ctx, kGroups, std::size(kGroups)) &&
-      SSL_CTX_set_signing_algorithm_prefs(ctx, kSigAlgs, std::size(kSigAlgs)) &&
-      SSL_CTX_set_verify_algorithm_prefs(ctx, kSigAlgs, std::size(kSigAlgs));
+static bool ConfigureFIPS202205(SSL_CTX *ctx) {
+  static const char kTLS12Ciphers[] =
+      "TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256:"
+      "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256:"
+      "TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384:"
+      "TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384";
+  static const uint16_t kTLS13Ciphers[] = {SSL_CIPHER_AES_128_GCM_SHA256,
+                                           SSL_CIPHER_AES_256_GCM_SHA384};
+  static const uint32_t kTLS13CipherFlags[] = {
+      SSL_CIPHER_FLAG_EQUAL_PREFERENCE_WITH_NEXT, 0};
+  static const uint16_t kGroups[] = {SSL_GROUP_SECP256R1, SSL_GROUP_SECP384R1};
+  static const uint16_t kSigAlgs[] = {
+      SSL_SIGN_RSA_PKCS1_SHA256,       SSL_SIGN_RSA_PKCS1_SHA384,
+      SSL_SIGN_RSA_PKCS1_SHA512,       SSL_SIGN_ECDSA_SECP256R1_SHA256,
+      SSL_SIGN_ECDSA_SECP384R1_SHA384, SSL_SIGN_RSA_PSS_RSAE_SHA256,
+      SSL_SIGN_RSA_PSS_RSAE_SHA384,    SSL_SIGN_RSA_PSS_RSAE_SHA512};
+  return SSL_CTX_set_min_proto_version(ctx, TLS1_2_VERSION) &&
+         SSL_CTX_set_max_proto_version(ctx, TLS1_3_VERSION) &&
+         SSL_CTX_set_strict_cipher_list(ctx, kTLS12Ciphers) &&
+         SSL_CTX_set1_tls13_ciphers(ctx, kTLS13Ciphers, kTLS13CipherFlags,
+                                    std::size(kTLS13Ciphers)) &&
+         SSL_CTX_set1_group_ids(ctx, kGroups, std::size(kGroups)) &&
+         SSL_CTX_set_signing_algorithm_prefs(ctx, kSigAlgs,
+                                             std::size(kSigAlgs)) &&
+         SSL_CTX_set_verify_algorithm_prefs(ctx, kSigAlgs, std::size(kSigAlgs));
 }
 
-static int Configure(SSLImpl *ssl) {
-  ssl->config->compliance_policy = ssl_compliance_policy_fips_202205;
-
-  // See `Configure(SSL_CTX)`, above, for reasoning.
+static bool ConfigureFIPS202205(SSL *ssl) {
+  static const char kTLS12Ciphers[] =
+      "TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256:"
+      "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256:"
+      "TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384:"
+      "TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384";
+  static const uint16_t kTLS13Ciphers[] = {SSL_CIPHER_AES_128_GCM_SHA256,
+                                           SSL_CIPHER_AES_256_GCM_SHA384};
+  static const uint32_t kTLS13CipherFlags[] = {
+      SSL_CIPHER_FLAG_EQUAL_PREFERENCE_WITH_NEXT, 0};
+  static const uint16_t kGroups[] = {SSL_GROUP_SECP256R1, SSL_GROUP_SECP384R1};
+  static const uint16_t kSigAlgs[] = {
+      SSL_SIGN_RSA_PKCS1_SHA256,       SSL_SIGN_RSA_PKCS1_SHA384,
+      SSL_SIGN_RSA_PKCS1_SHA512,       SSL_SIGN_ECDSA_SECP256R1_SHA256,
+      SSL_SIGN_ECDSA_SECP384R1_SHA384, SSL_SIGN_RSA_PSS_RSAE_SHA256,
+      SSL_SIGN_RSA_PSS_RSAE_SHA384,    SSL_SIGN_RSA_PSS_RSAE_SHA512};
   return SSL_set_min_proto_version(ssl, TLS1_2_VERSION) &&
          SSL_set_max_proto_version(ssl, TLS1_3_VERSION) &&
          SSL_set_strict_cipher_list(ssl, kTLS12Ciphers) &&
-         ssl->config->tls13_cipher_list.Init(Span(kTLS13Ciphers),
-                                             Span(kTLS13CiphersInGroup)) &&
+         SSL_set1_tls13_ciphers(ssl, kTLS13Ciphers, kTLS13CipherFlags,
+                                std::size(kTLS13Ciphers)) &&
          SSL_set1_group_ids(ssl, kGroups, std::size(kGroups)) &&
          SSL_set_signing_algorithm_prefs(ssl, kSigAlgs, std::size(kSigAlgs)) &&
          SSL_set_verify_algorithm_prefs(ssl, kSigAlgs, std::size(kSigAlgs));
 }
 
-}  // namespace fips202205
-
-namespace fips202609 {
-
-// (References are to SP 800-52r2):
-
-static const uint16_t kGroups[] = {
-    SSL_GROUP_X25519_MLKEM768,
-    SSL_GROUP_MLKEM1024,
-    SSL_GROUP_SECP256R1,
-    SSL_GROUP_SECP384R1,
-};
-static const uint32_t kGroupsFlags[] = {
-    SSL_GROUP_FLAG_EQUAL_PREFERENCE_WITH_NEXT,
-    0,
-    0,
-    0,
-};
-
-// Prefer post-quantum groups equally if the client supports them.
-static const uint32_t kOptions = SSL_OP_CIPHER_SERVER_PREFERENCE;
-
-static const uint16_t kSigAlgs[] = {
-    SSL_SIGN_RSA_PKCS1_SHA256,
-    SSL_SIGN_RSA_PKCS1_SHA384,
-    SSL_SIGN_RSA_PKCS1_SHA512,
-    // Table 4.1:
-    // "The curve should be P-256 or P-384"
-    SSL_SIGN_ECDSA_SECP256R1_SHA256,
-    SSL_SIGN_ECDSA_SECP384R1_SHA384,
-    SSL_SIGN_RSA_PSS_RSAE_SHA256,
-    SSL_SIGN_RSA_PSS_RSAE_SHA384,
-    SSL_SIGN_RSA_PSS_RSAE_SHA512,
-};
-
-static const char kTLS12Ciphers[] =
-    "TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256:"
-    "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256:"
-    "TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384:"
-    "TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384";
-
-static const uint16_t kTLS13Ciphers[] = {
-    SSL_CIPHER_AES_128_GCM_SHA256,
-    SSL_CIPHER_AES_256_GCM_SHA384,
-};
-static const bool kTLS13CiphersInGroup[] = {
-    true,
-    false,
-};
-
-static int Configure(SSLContext *ctx) {
-  ctx->compliance_policy = ssl_compliance_policy_fips_202609;
-
-  return
-      // Section 3.1:
-      // "Servers that support government-only applications shall be
-      // configured to use TLS 1.2 and should be configured to use TLS 1.3
-      // as well. These servers should not be configured to use TLS 1.1 and
-      // shall not use TLS 1.0, SSL 3.0, or SSL 2.0.
-      SSL_CTX_set_min_proto_version(ctx, TLS1_2_VERSION) &&
-      SSL_CTX_set_max_proto_version(ctx, TLS1_3_VERSION) &&
-      // Sections 3.3.1.1.1 and 3.3.1.1.2 are ambiguous about whether
-      // HMAC-SHA-1 cipher suites are permitted with TLS 1.2. However, later the
-      // Encrypt-then-MAC extension is required for all CBC cipher suites and so
-      // it's easier to drop them.
-      SSL_CTX_set_strict_cipher_list(ctx, kTLS12Ciphers) &&
-      ctx->tls13_cipher_list.Init(Span(kTLS13Ciphers),
-                                  Span(kTLS13CiphersInGroup)) &&
-      SSL_CTX_set1_group_ids_with_flags(ctx, kGroups, kGroupsFlags,
-                                        std::size(kGroups)) &&
-      SSL_CTX_set_options(ctx, kOptions) &&
-      SSL_CTX_set_signing_algorithm_prefs(ctx, kSigAlgs, std::size(kSigAlgs)) &&
-      SSL_CTX_set_verify_algorithm_prefs(ctx, kSigAlgs, std::size(kSigAlgs));
+static bool ConfigureFIPS202609(SSL_CTX *ctx) {
+  static const char kTLS12Ciphers[] =
+      "TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256:"
+      "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256:"
+      "TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384:"
+      "TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384";
+  static const uint16_t kTLS13Ciphers[] = {SSL_CIPHER_AES_128_GCM_SHA256,
+                                           SSL_CIPHER_AES_256_GCM_SHA384};
+  static const uint32_t kTLS13CipherFlags[] = {
+      SSL_CIPHER_FLAG_EQUAL_PREFERENCE_WITH_NEXT, 0};
+  static const uint16_t kGroups[] = {SSL_GROUP_X25519_MLKEM768,
+                                     SSL_GROUP_MLKEM1024, SSL_GROUP_SECP256R1,
+                                     SSL_GROUP_SECP384R1};
+  static const uint32_t kGroupFlags[] = {
+      SSL_GROUP_FLAG_EQUAL_PREFERENCE_WITH_NEXT, 0, 0, 0};
+  static const uint16_t kSigAlgs[] = {
+      SSL_SIGN_RSA_PKCS1_SHA256,       SSL_SIGN_RSA_PKCS1_SHA384,
+      SSL_SIGN_RSA_PKCS1_SHA512,       SSL_SIGN_ECDSA_SECP256R1_SHA256,
+      SSL_SIGN_ECDSA_SECP384R1_SHA384, SSL_SIGN_RSA_PSS_RSAE_SHA256,
+      SSL_SIGN_RSA_PSS_RSAE_SHA384,    SSL_SIGN_RSA_PSS_RSAE_SHA512};
+  SSL_CTX_set_options(ctx, SSL_OP_CIPHER_SERVER_PREFERENCE);
+  return SSL_CTX_set_min_proto_version(ctx, TLS1_2_VERSION) &&
+         SSL_CTX_set_max_proto_version(ctx, TLS1_3_VERSION) &&
+         SSL_CTX_set_strict_cipher_list(ctx, kTLS12Ciphers) &&
+         SSL_CTX_set1_tls13_ciphers(ctx, kTLS13Ciphers, kTLS13CipherFlags,
+                                    std::size(kTLS13Ciphers)) &&
+         SSL_CTX_set1_group_ids_with_flags(ctx, kGroups, kGroupFlags,
+                                           std::size(kGroups)) &&
+         SSL_CTX_set_signing_algorithm_prefs(ctx, kSigAlgs,
+                                             std::size(kSigAlgs)) &&
+         SSL_CTX_set_verify_algorithm_prefs(ctx, kSigAlgs, std::size(kSigAlgs));
 }
 
-static int Configure(SSLImpl *ssl) {
-  ssl->config->compliance_policy = ssl_compliance_policy_fips_202609;
-
-  // See `Configure(SSL_CTX)`, above, for reasoning.
+static bool ConfigureFIPS202609(SSL *ssl) {
+  static const char kTLS12Ciphers[] =
+      "TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256:"
+      "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256:"
+      "TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384:"
+      "TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384";
+  static const uint16_t kTLS13Ciphers[] = {SSL_CIPHER_AES_128_GCM_SHA256,
+                                           SSL_CIPHER_AES_256_GCM_SHA384};
+  static const uint32_t kTLS13CipherFlags[] = {
+      SSL_CIPHER_FLAG_EQUAL_PREFERENCE_WITH_NEXT, 0};
+  static const uint16_t kGroups[] = {SSL_GROUP_X25519_MLKEM768,
+                                     SSL_GROUP_MLKEM1024, SSL_GROUP_SECP256R1,
+                                     SSL_GROUP_SECP384R1};
+  static const uint32_t kGroupFlags[] = {
+      SSL_GROUP_FLAG_EQUAL_PREFERENCE_WITH_NEXT, 0, 0, 0};
+  static const uint16_t kSigAlgs[] = {
+      SSL_SIGN_RSA_PKCS1_SHA256,       SSL_SIGN_RSA_PKCS1_SHA384,
+      SSL_SIGN_RSA_PKCS1_SHA512,       SSL_SIGN_ECDSA_SECP256R1_SHA256,
+      SSL_SIGN_ECDSA_SECP384R1_SHA384, SSL_SIGN_RSA_PSS_RSAE_SHA256,
+      SSL_SIGN_RSA_PSS_RSAE_SHA384,    SSL_SIGN_RSA_PSS_RSAE_SHA512};
+  SSL_set_options(ssl, SSL_OP_CIPHER_SERVER_PREFERENCE);
   return SSL_set_min_proto_version(ssl, TLS1_2_VERSION) &&
          SSL_set_max_proto_version(ssl, TLS1_3_VERSION) &&
          SSL_set_strict_cipher_list(ssl, kTLS12Ciphers) &&
-         ssl->config->tls13_cipher_list.Init(Span(kTLS13Ciphers),
-                                             Span(kTLS13CiphersInGroup)) &&
-         SSL_set1_group_ids_with_flags(ssl, kGroups, kGroupsFlags,
+         SSL_set1_tls13_ciphers(ssl, kTLS13Ciphers, kTLS13CipherFlags,
+                                std::size(kTLS13Ciphers)) &&
+         SSL_set1_group_ids_with_flags(ssl, kGroups, kGroupFlags,
                                        std::size(kGroups)) &&
-         SSL_set_options(ssl, kOptions) &&
          SSL_set_signing_algorithm_prefs(ssl, kSigAlgs, std::size(kSigAlgs)) &&
          SSL_set_verify_algorithm_prefs(ssl, kSigAlgs, std::size(kSigAlgs));
 }
 
-}  // namespace fips202609
-
-namespace wpa202304 {
-
-// See WPA version 3.1, section 3.5.
-
-static const uint16_t kGroups[] = {SSL_GROUP_SECP384R1};
-
-static const uint16_t kSigAlgs[] = {
-    SSL_SIGN_RSA_PKCS1_SHA384,        //
-    SSL_SIGN_RSA_PKCS1_SHA512,        //
-    SSL_SIGN_ECDSA_SECP384R1_SHA384,  //
-    SSL_SIGN_RSA_PSS_RSAE_SHA384,     //
-    SSL_SIGN_RSA_PSS_RSAE_SHA512,     //
-};
-
-static const char kTLS12Ciphers[] =
-    "TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384:"
-    "TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384";
-
-static const uint16_t kTLS13Ciphers[] = {
-    SSL_CIPHER_AES_256_GCM_SHA384,
-};
-static const bool kTLS13CiphersInGroup[] = {
-    false,
-};
-
-static int Configure(SSLContext *ctx) {
-  ctx->compliance_policy = ssl_compliance_policy_wpa3_192_202304;
-
+static bool ConfigureWPA3_192_202304(SSL_CTX *ctx) {
+  static const char kTLS12Ciphers[] =
+      "TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384:"
+      "TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384";
+  static const uint16_t kTLS13Ciphers[] = {SSL_CIPHER_AES_256_GCM_SHA384};
+  static const uint16_t kGroups[] = {SSL_GROUP_SECP384R1};
+  static const uint16_t kSigAlgs[] = {
+      SSL_SIGN_RSA_PKCS1_SHA384, SSL_SIGN_RSA_PKCS1_SHA512,
+      SSL_SIGN_ECDSA_SECP384R1_SHA384, SSL_SIGN_RSA_PSS_RSAE_SHA384,
+      SSL_SIGN_RSA_PSS_RSAE_SHA512};
   return SSL_CTX_set_min_proto_version(ctx, TLS1_2_VERSION) &&
          SSL_CTX_set_max_proto_version(ctx, TLS1_3_VERSION) &&
          SSL_CTX_set_strict_cipher_list(ctx, kTLS12Ciphers) &&
+         SSL_CTX_set1_tls13_ciphers(ctx, kTLS13Ciphers, nullptr,
+                                    std::size(kTLS13Ciphers)) &&
          SSL_CTX_set1_group_ids(ctx, kGroups, std::size(kGroups)) &&
-         ctx->tls13_cipher_list.Init(Span(kTLS13Ciphers),
-                                     Span(kTLS13CiphersInGroup)) &&
          SSL_CTX_set_signing_algorithm_prefs(ctx, kSigAlgs,
                                              std::size(kSigAlgs)) &&
          SSL_CTX_set_verify_algorithm_prefs(ctx, kSigAlgs, std::size(kSigAlgs));
 }
 
-static int Configure(SSLImpl *ssl) {
-  ssl->config->compliance_policy = ssl_compliance_policy_wpa3_192_202304;
-
+static bool ConfigureWPA3_192_202304(SSL *ssl) {
+  static const char kTLS12Ciphers[] =
+      "TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384:"
+      "TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384";
+  static const uint16_t kTLS13Ciphers[] = {SSL_CIPHER_AES_256_GCM_SHA384};
+  static const uint16_t kGroups[] = {SSL_GROUP_SECP384R1};
+  static const uint16_t kSigAlgs[] = {
+      SSL_SIGN_RSA_PKCS1_SHA384, SSL_SIGN_RSA_PKCS1_SHA512,
+      SSL_SIGN_ECDSA_SECP384R1_SHA384, SSL_SIGN_RSA_PSS_RSAE_SHA384,
+      SSL_SIGN_RSA_PSS_RSAE_SHA512};
   return SSL_set_min_proto_version(ssl, TLS1_2_VERSION) &&
          SSL_set_max_proto_version(ssl, TLS1_3_VERSION) &&
          SSL_set_strict_cipher_list(ssl, kTLS12Ciphers) &&
-         ssl->config->tls13_cipher_list.Init(Span(kTLS13Ciphers),
-                                             Span(kTLS13CiphersInGroup)) &&
+         SSL_set1_tls13_ciphers(ssl, kTLS13Ciphers, nullptr,
+                                std::size(kTLS13Ciphers)) &&
          SSL_set1_group_ids(ssl, kGroups, std::size(kGroups)) &&
          SSL_set_signing_algorithm_prefs(ssl, kSigAlgs, std::size(kSigAlgs)) &&
          SSL_set_verify_algorithm_prefs(ssl, kSigAlgs, std::size(kSigAlgs));
 }
 
-}  // namespace wpa202304
-
-namespace cnsa202407 {
-
-static const uint16_t kTLS13Ciphers[] = {
-    SSL_CIPHER_AES_256_GCM_SHA384,
-    SSL_CIPHER_AES_128_GCM_SHA256,
-    SSL_CIPHER_CHACHA20_POLY1305_SHA256,
-};
-static const bool kTLS13CiphersInGroup[] = {
-    false,
-    false,
-    false,
-};
-
-static int Configure(SSLContext *ctx) {
-  ctx->compliance_policy = ssl_compliance_policy_cnsa_202407;
-  return ctx->tls13_cipher_list.Init(Span(kTLS13Ciphers),
-                                     Span(kTLS13CiphersInGroup));
+static bool ConfigureCNSA202407(SSL_CTX *ctx) {
+  static const uint16_t kTLS13Ciphers[] = {SSL_CIPHER_AES_256_GCM_SHA384,
+                                           SSL_CIPHER_AES_128_GCM_SHA256,
+                                           SSL_CIPHER_CHACHA20_POLY1305_SHA256};
+  return SSL_CTX_set1_tls13_ciphers(ctx, kTLS13Ciphers, nullptr,
+                                    std::size(kTLS13Ciphers));
 }
 
-static int Configure(SSLImpl *ssl) {
-  ssl->config->compliance_policy = ssl_compliance_policy_cnsa_202407;
-  return ssl->config->tls13_cipher_list.Init(Span(kTLS13Ciphers),
-                                             Span(kTLS13CiphersInGroup));
+static bool ConfigureCNSA202407(SSL *ssl) {
+  static const uint16_t kTLS13Ciphers[] = {SSL_CIPHER_AES_256_GCM_SHA384,
+                                           SSL_CIPHER_AES_128_GCM_SHA256,
+                                           SSL_CIPHER_CHACHA20_POLY1305_SHA256};
+  return SSL_set1_tls13_ciphers(ssl, kTLS13Ciphers, nullptr,
+                                std::size(kTLS13Ciphers));
 }
 
-}  // namespace cnsa202407
-
-namespace cnsa1_202603 {
-
-// Approximates CNSA 1.0 (RFC 9151).
-
-static const uint16_t kGroups[] = {SSL_GROUP_MLKEM1024, SSL_GROUP_SECP384R1};
-
-// Prefer ML-KEM-1024 if the client supports it.
-static const uint32_t kOptions = SSL_OP_CIPHER_SERVER_PREFERENCE;
-
-static const uint16_t kSigAlgs[] = {
-    SSL_SIGN_ECDSA_SECP384R1_SHA384,
-    SSL_SIGN_RSA_PSS_RSAE_SHA384,
-    SSL_SIGN_RSA_PKCS1_SHA384,
-};
-
-static const char kTLS12Ciphers[] =
-    "TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384:"
-    "TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384:"
-    "TLS_RSA_WITH_AES_256_GCM_SHA384";
-
-static const uint16_t kTLS13Ciphers[] = {
-    SSL_CIPHER_AES_256_GCM_SHA384,
-};
-static const bool kTLS13CiphersInGroup[] = {
-    false,
-};
-
-static int Configure(SSLContext *ctx) {
-  ctx->compliance_policy = ssl_compliance_policy_cnsa1_202603;
-
+static bool ConfigureCNSA1_202603(SSL_CTX *ctx) {
+  static const char kTLS12Ciphers[] =
+      "TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384:"
+      "TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384:"
+      "TLS_RSA_WITH_AES_256_GCM_SHA384";
+  static const uint16_t kTLS13Ciphers[] = {SSL_CIPHER_AES_256_GCM_SHA384};
+  static const uint16_t kGroups[] = {SSL_GROUP_MLKEM1024, SSL_GROUP_SECP384R1};
+  static const uint16_t kSigAlgs[] = {SSL_SIGN_ECDSA_SECP384R1_SHA384,
+                                      SSL_SIGN_RSA_PSS_RSAE_SHA384,
+                                      SSL_SIGN_RSA_PKCS1_SHA384};
+  SSL_CTX_set_options(ctx, SSL_OP_CIPHER_SERVER_PREFERENCE);
   return SSL_CTX_set_min_proto_version(ctx, TLS1_2_VERSION) &&
          SSL_CTX_set_max_proto_version(ctx, TLS1_3_VERSION) &&
          SSL_CTX_set_strict_cipher_list(ctx, kTLS12Ciphers) &&
-         ctx->tls13_cipher_list.Init(Span(kTLS13Ciphers),
-                                     Span(kTLS13CiphersInGroup)) &&
+         SSL_CTX_set1_tls13_ciphers(ctx, kTLS13Ciphers, nullptr,
+                                    std::size(kTLS13Ciphers)) &&
          SSL_CTX_set1_group_ids(ctx, kGroups, std::size(kGroups)) &&
-         SSL_CTX_set_options(ctx, kOptions) &&
          SSL_CTX_set_signing_algorithm_prefs(ctx, kSigAlgs,
                                              std::size(kSigAlgs)) &&
          SSL_CTX_set_verify_algorithm_prefs(ctx, kSigAlgs, std::size(kSigAlgs));
 }
 
-static int Configure(SSLImpl *ssl) {
-  ssl->config->compliance_policy = ssl_compliance_policy_cnsa1_202603;
-
+static bool ConfigureCNSA1_202603(SSL *ssl) {
+  static const char kTLS12Ciphers[] =
+      "TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384:"
+      "TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384:"
+      "TLS_RSA_WITH_AES_256_GCM_SHA384";
+  static const uint16_t kTLS13Ciphers[] = {SSL_CIPHER_AES_256_GCM_SHA384};
+  static const uint16_t kGroups[] = {SSL_GROUP_MLKEM1024, SSL_GROUP_SECP384R1};
+  static const uint16_t kSigAlgs[] = {SSL_SIGN_ECDSA_SECP384R1_SHA384,
+                                      SSL_SIGN_RSA_PSS_RSAE_SHA384,
+                                      SSL_SIGN_RSA_PKCS1_SHA384};
+  SSL_set_options(ssl, SSL_OP_CIPHER_SERVER_PREFERENCE);
   return SSL_set_min_proto_version(ssl, TLS1_2_VERSION) &&
          SSL_set_max_proto_version(ssl, TLS1_3_VERSION) &&
          SSL_set_strict_cipher_list(ssl, kTLS12Ciphers) &&
-         ssl->config->tls13_cipher_list.Init(Span(kTLS13Ciphers),
-                                             Span(kTLS13CiphersInGroup)) &&
+         SSL_set1_tls13_ciphers(ssl, kTLS13Ciphers, nullptr,
+                                std::size(kTLS13Ciphers)) &&
          SSL_set1_group_ids(ssl, kGroups, std::size(kGroups)) &&
-         SSL_set_options(ssl, kOptions) &&
          SSL_set_signing_algorithm_prefs(ssl, kSigAlgs, std::size(kSigAlgs)) &&
          SSL_set_verify_algorithm_prefs(ssl, kSigAlgs, std::size(kSigAlgs));
 }
 
-}  // namespace cnsa1_202603
-
-namespace cnsa2_202603 {
-
-// Approximates CNSA 2.0 (draft-becker-cnsa2-tls-profile).
-
-static const uint16_t kGroups[] = {SSL_GROUP_MLKEM1024};
-
-static const uint16_t kSigAlgs[] = {
-    SSL_SIGN_ECDSA_SECP384R1_SHA384,
-    SSL_SIGN_RSA_PSS_RSAE_SHA384,
-    SSL_SIGN_RSA_PKCS1_SHA384,
-};
-
-static const uint16_t kTLS13Ciphers[] = {
-    SSL_CIPHER_AES_256_GCM_SHA384,
-};
-static const bool kTLS13CiphersInGroup[] = {
-    false,
-};
-
-static int Configure(SSLContext *ctx) {
-  ctx->compliance_policy = ssl_compliance_policy_cnsa2_202603;
-
+static bool ConfigureCNSA2_202603(SSL_CTX *ctx) {
+  static const uint16_t kTLS13Ciphers[] = {SSL_CIPHER_AES_256_GCM_SHA384};
+  static const uint16_t kGroups[] = {SSL_GROUP_MLKEM1024};
+  static const uint16_t kSigAlgs[] = {SSL_SIGN_ECDSA_SECP384R1_SHA384,
+                                      SSL_SIGN_RSA_PSS_RSAE_SHA384,
+                                      SSL_SIGN_RSA_PKCS1_SHA384};
   return SSL_CTX_set_min_proto_version(ctx, TLS1_3_VERSION) &&
          SSL_CTX_set_max_proto_version(ctx, TLS1_3_VERSION) &&
-         ctx->tls13_cipher_list.Init(Span(kTLS13Ciphers),
-                                     Span(kTLS13CiphersInGroup)) &&
+         SSL_CTX_set1_tls13_ciphers(ctx, kTLS13Ciphers, nullptr,
+                                    std::size(kTLS13Ciphers)) &&
          SSL_CTX_set1_group_ids(ctx, kGroups, std::size(kGroups)) &&
          SSL_CTX_set_signing_algorithm_prefs(ctx, kSigAlgs,
                                              std::size(kSigAlgs)) &&
          SSL_CTX_set_verify_algorithm_prefs(ctx, kSigAlgs, std::size(kSigAlgs));
 }
 
-static int Configure(SSLImpl *ssl) {
-  ssl->config->compliance_policy = ssl_compliance_policy_cnsa2_202603;
-
+static bool ConfigureCNSA2_202603(SSL *ssl) {
+  static const uint16_t kTLS13Ciphers[] = {SSL_CIPHER_AES_256_GCM_SHA384};
+  static const uint16_t kGroups[] = {SSL_GROUP_MLKEM1024};
+  static const uint16_t kSigAlgs[] = {SSL_SIGN_ECDSA_SECP384R1_SHA384,
+                                      SSL_SIGN_RSA_PSS_RSAE_SHA384,
+                                      SSL_SIGN_RSA_PKCS1_SHA384};
   return SSL_set_min_proto_version(ssl, TLS1_3_VERSION) &&
          SSL_set_max_proto_version(ssl, TLS1_3_VERSION) &&
-         ssl->config->tls13_cipher_list.Init(Span(kTLS13Ciphers),
-                                             Span(kTLS13CiphersInGroup)) &&
+         SSL_set1_tls13_ciphers(ssl, kTLS13Ciphers, nullptr,
+                                std::size(kTLS13Ciphers)) &&
          SSL_set1_group_ids(ssl, kGroups, std::size(kGroups)) &&
          SSL_set_signing_algorithm_prefs(ssl, kSigAlgs, std::size(kSigAlgs)) &&
          SSL_set_verify_algorithm_prefs(ssl, kSigAlgs, std::size(kSigAlgs));
 }
-
-}  // namespace cnsa2_202603
 
 int SSL_CTX_set_compliance_policy(SSL_CTX *ctx,
                                   enum ssl_compliance_policy_t policy) {
-  auto *ctx_impl = FromOpaque(ctx);
+  bool ok;
   switch (policy) {
     case ssl_compliance_policy_fips_202205:
-      return fips202205::Configure(ctx_impl);
+      ok = ConfigureFIPS202205(ctx);
+      break;
     case ssl_compliance_policy_fips_202609:
-      return fips202609::Configure(ctx_impl);
+      ok = ConfigureFIPS202609(ctx);
+      break;
     case ssl_compliance_policy_wpa3_192_202304:
-      return wpa202304::Configure(ctx_impl);
+      ok = ConfigureWPA3_192_202304(ctx);
+      break;
     case ssl_compliance_policy_cnsa_202407:
-      return cnsa202407::Configure(ctx_impl);
+      ok = ConfigureCNSA202407(ctx);
+      break;
     case ssl_compliance_policy_cnsa1_202603:
-      return cnsa1_202603::Configure(ctx_impl);
+      ok = ConfigureCNSA1_202603(ctx);
+      break;
     case ssl_compliance_policy_cnsa2_202603:
-      return cnsa2_202603::Configure(ctx_impl);
+      ok = ConfigureCNSA2_202603(ctx);
+      break;
     default:
       return 0;
   }
+  FromOpaque(ctx)->compliance_policy = policy;
+  return ok;
 }
 
 enum ssl_compliance_policy_t SSL_CTX_get_compliance_policy(const SSL_CTX *ctx) {
@@ -3960,22 +3850,34 @@ enum ssl_compliance_policy_t SSL_CTX_get_compliance_policy(const SSL_CTX *ctx) {
 
 int SSL_set_compliance_policy(SSL *ssl, enum ssl_compliance_policy_t policy) {
   auto *ssl_impl = FromOpaque(ssl);
+  if (!ssl_impl->config) {
+    return 0;
+  }
+  bool ok;
   switch (policy) {
     case ssl_compliance_policy_fips_202205:
-      return fips202205::Configure(ssl_impl);
+      ok = ConfigureFIPS202205(ssl);
+      break;
     case ssl_compliance_policy_fips_202609:
-      return fips202609::Configure(ssl_impl);
+      ok = ConfigureFIPS202609(ssl);
+      break;
     case ssl_compliance_policy_wpa3_192_202304:
-      return wpa202304::Configure(ssl_impl);
+      ok = ConfigureWPA3_192_202304(ssl);
+      break;
     case ssl_compliance_policy_cnsa_202407:
-      return cnsa202407::Configure(ssl_impl);
+      ok = ConfigureCNSA202407(ssl);
+      break;
     case ssl_compliance_policy_cnsa1_202603:
-      return cnsa1_202603::Configure(ssl_impl);
+      ok = ConfigureCNSA1_202603(ssl);
+      break;
     case ssl_compliance_policy_cnsa2_202603:
-      return cnsa2_202603::Configure(ssl_impl);
+      ok = ConfigureCNSA2_202603(ssl);
+      break;
     default:
       return 0;
   }
+  ssl_impl->config->compliance_policy = policy;
+  return ok;
 }
 
 enum ssl_compliance_policy_t SSL_get_compliance_policy(const SSL *ssl) {

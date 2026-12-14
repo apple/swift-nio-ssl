@@ -1,1 +1,1 @@
-This directory is derived from BoringSSL cloned from https://boringssl.googlesource.com/boringssl at revision 8eb25be6fa18d475291122887a7bccd3762ff236
+This directory is derived from BoringSSL cloned from https://boringssl.googlesource.com/boringssl at revision f4fa657fc07c4a3741fc0bfd03905d7c84d147af
