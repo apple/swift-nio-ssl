@@ -381,7 +381,8 @@ public struct TLSConfiguration {
 
     /// A private key whose public key is offered as a raw public key (RFC 7250).
     ///
-    /// The key must be an RSA, ECDSA P-256, P-384 or P-521, Ed25519 or ML-DSA key.
+    /// The key must be an RSA, ECDSA P-256, P-384 or P-521, Ed25519 or ML-DSA key. TLS 1.2 has no
+    /// signature algorithm for ML-DSA, so an ML-DSA key can only be presented over TLS 1.3.
     ///
     /// When set, a peer that supports raw public keys can negotiate one and then receives the bare
     /// public key of this key. Peers that don't support raw public keys keep receiving
