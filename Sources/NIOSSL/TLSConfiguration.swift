@@ -1469,9 +1469,9 @@ extension TLSConfiguration {
             }
 
             // Raw public keys would undermine the pre-shared key policy. A server that only accepts pre-shared keys
-            // could complete certificate handshakes with one. A server that prefers a matching pre-shared key
-            // wouldn't get to: BoringSSL uses the first credential that matches, and the context's raw public key
-            // comes before the pre-shared keys that each connection adds.
+            // could complete certificate handshakes with one. A server that prefers a matching pre-shared key would
+            // pick the raw public key instead: BoringSSL uses the first credential that matches, and the context's
+            // raw public key comes before the pre-shared keys that each connection adds.
             if usesTLS13PreSharedKeys {
                 throw NIOSSLExtraError.invalidRawPublicKeyConfiguration(
                     reason: "rawPublicKeyIdentity can't be combined with TLS 1.3 pre-shared keys"
