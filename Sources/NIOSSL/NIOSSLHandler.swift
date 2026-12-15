@@ -72,6 +72,10 @@ public class NIOSSLHandler: ChannelInboundHandler, ChannelOutboundHandler, Remov
         self.plaintextReadBuffer?.capacity
     }
 
+    internal var _testOnly_outboundBufferCapacity: Int? {
+        self.connection._testOnly_outboundBufferCapacity
+    }
+
     internal init(
         connection: SSLConnection,
         shutdownTimeout: TimeAmount,
@@ -95,7 +99,10 @@ public class NIOSSLHandler: ChannelInboundHandler, ChannelOutboundHandler, Remov
 
     public func handlerAdded(context: ChannelHandlerContext) {
         self.storedContext = context
-        self.connection.setAllocator(context.channel.allocator, maximumPreservedOutboundBufferCapacity: .max)
+        self.connection.setAllocator(
+            context.channel.allocator,
+            maximumPreservedOutboundBufferCapacity: self.configuration.maximumPreservedOutboundBufferCapacity
+        )
         self.connection.parentHandler = self
         self.connection.eventLoop = context.eventLoop
 

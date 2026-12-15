@@ -1497,6 +1497,30 @@ class NIOSSLIntegrationTest: XCTestCase {
         XCTAssertEqual(handler._testOnly_plaintextReadBufferCapacity, 2 * SSL_MAX_RECORD_SIZE)
     }
 
+    func testHandlerObeysMaximumPreservedOutboundBufferCapacity() throws {
+        let limit = 32 * 1024
+        var configuration = NIOSSLHandler.Configuration()
+        configuration.maximumPreservedOutboundBufferCapacity = limit
+        let serverHandler = NIOSSLServerHandler(context: try configuredSSLContext(), configuration: configuration)
+
+        let b2b = BackToBackEmbeddedChannel()
+        try b2b.client.pipeline.syncOperations.addHandler(
+            try NIOSSLClientHandler(context: try configuredClientContext(), serverHostname: "localhost")
+        )
+        try b2b.server.pipeline.syncOperations.addHandler(serverHandler)
+        try b2b.connectInMemory()
+
+        // A large write grows the outbound buffer past the limit...
+        b2b.server.writeAndFlush(ByteBuffer(repeating: 0, count: 8 * limit), promise: nil)
+        try b2b.interactInMemory()
+        XCTAssertGreaterThan(try XCTUnwrap(serverHandler._testOnly_outboundBufferCapacity), limit)
+
+        // ...and the next write must shrink it back down to the limit.
+        b2b.server.writeAndFlush(ByteBuffer(repeating: 0, count: 1), promise: nil)
+        try b2b.interactInMemory()
+        XCTAssertEqual(serverHandler._testOnly_outboundBufferCapacity, limit)
+    }
+
     func testAddingTlsToActiveChannelStillHandshakes() throws {
         let context = try configuredSSLContext()
         let group = MultiThreadedEventLoopGroup(numberOfThreads: 1)

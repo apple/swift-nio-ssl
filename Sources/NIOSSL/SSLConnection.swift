@@ -45,6 +45,11 @@ internal final class SSLConnection {
     private let ssl: OpaquePointer
     internal let parentContext: NIOSSLContext
     private var bio: ByteBufferBIO?
+
+    internal var _testOnly_outboundBufferCapacity: Int? {
+        self.bio?._testOnly_outboundBufferCapacity
+    }
+
     internal var expectedHostname: String?
     internal var role: ConnectionRole?
     internal var parentHandler: NIOSSLHandler?
