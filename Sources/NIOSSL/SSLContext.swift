@@ -354,8 +354,9 @@ public final class NIOSSLContext {
         guard boringSSLIsInitialized else { fatalError("Failed to initialize BoringSSL") }
 
         // Validate the raw public key and TLS 1.3 pre-shared key configurations up front, so that invalid
-        // configurations fail before we do any other work. Raw public keys go first: they can't be combined with
-        // TLS 1.3 pre-shared keys at all, so asking for whatever else the pre-shared keys need wouldn't help.
+        // configurations fail before we do any other work. Raw public keys go first: NIOSSL doesn't support
+        // combining them with TLS 1.3 pre-shared keys yet, so asking for whatever else the pre-shared keys need
+        // wouldn't help.
         try configuration.validateRawPublicKeySettings()
         let tls13PreSharedKeySettings = try configuration.resolveTLS13PreSharedKeySettings()
 
