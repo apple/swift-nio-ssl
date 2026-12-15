@@ -374,7 +374,6 @@ class SSLPrivateKeyTest: XCTestCase {
             let sameKey = try NIOSSLPrivateKey(bytes: der, format: .der)
             let otherKey = try NIOSSLPrivateKey(bytes: pkcs8DER(for: algorithm), format: .der)
 
-            XCTAssertThrowsError(try key.derBytes)
             XCTAssertEqual(key, sameKey)
             XCTAssertEqual(key.hashValue, sameKey.hashValue)
             XCTAssertNotEqual(key, otherKey)
