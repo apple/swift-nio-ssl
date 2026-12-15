@@ -12,6 +12,7 @@
 //
 //===----------------------------------------------------------------------===//
 
+@_implementationOnly import CNIOBoringSSL
 import Foundation
 import NIOCore
 import XCTest
@@ -337,6 +338,47 @@ class SSLPrivateKeyTest: XCTestCase {
 
         XCTAssertNotEqual(key1, key2)
         XCTAssertNotEqual(key1.hashValue, key2.hashValue)
+    }
+
+    func testKeysThatHaveNoDERPrivateKeyEncodingCanBeHashed() throws {
+        func pkcs8DER(for algorithm: OpaquePointer?) -> [UInt8] {
+            let pkey = EVP_PKEY_generate_from_alg(algorithm)!
+            defer {
+                EVP_PKEY_free(pkey)
+            }
+            var cbb = CBB()
+            CBB_zero(&cbb)
+            defer {
+                CBB_cleanup(&cbb)
+            }
+            precondition(CBB_init(&cbb, 0) == 1)
+            precondition(EVP_marshal_private_key(&cbb, pkey) == 1)
+            precondition(CBB_flush(&cbb) == 1)
+            return Array(UnsafeBufferPointer(start: CBB_data(&cbb), count: CBB_len(&cbb)))
+        }
+
+        let algorithms = [
+            EVP_pkey_ed25519(),
+            EVP_pkey_x25519(),
+            EVP_pkey_ml_dsa_44(),
+            EVP_pkey_ml_dsa_65(),
+            EVP_pkey_ml_dsa_87(),
+            EVP_pkey_ml_kem_768(),
+            EVP_pkey_ml_kem_1024(),
+        ]
+
+        // `derBytes` can't encode these key types, so hashing mustn't rely on it.
+        for algorithm in algorithms {
+            let der = pkcs8DER(for: algorithm)
+            let key = try NIOSSLPrivateKey(bytes: der, format: .der)
+            let sameKey = try NIOSSLPrivateKey(bytes: der, format: .der)
+            let otherKey = try NIOSSLPrivateKey(bytes: pkcs8DER(for: algorithm), format: .der)
+
+            XCTAssertEqual(key, sameKey)
+            XCTAssertEqual(key.hashValue, sameKey.hashValue)
+            XCTAssertNotEqual(key, otherKey)
+            XCTAssertNotEqual(key.hashValue, otherKey.hashValue)
+        }
     }
 
     func testDERBytes() throws {
