@@ -1442,11 +1442,6 @@ extension TLSConfiguration {
     ///
     /// - throws: ``NIOSSLExtraError/invalidRawPublicKeyConfiguration`` if the settings conflict.
     internal func validateRawPublicKeySettings() throws {
-        // TLS 1.3 pre-shared key handshakes don't use certificates, and their policy decides whether certificate
-        // handshakes are allowed at all. Raw public keys would bypass that policy, or be bypassed by it.
-        let usesTLS13PreSharedKeys =
-            self.tls13PreSharedKeyClientCallback != nil || self.tls13PreSharedKeyServerCallback != nil
-
         if let identity = self.rawPublicKeyIdentity {
             switch identity.representation {
             case .native(let key):
@@ -1468,10 +1463,10 @@ extension TLSConfiguration {
                 )
             }
 
-            // Raw public keys would undermine the pre-shared key policy. A server that only accepts pre-shared keys
-            // could complete certificate handshakes with one. A server that prefers a matching pre-shared key would
-            // pick the raw public key instead: BoringSSL uses the first credential that matches, and the context's
-            // raw public key comes before the pre-shared keys that each connection adds.
+            // TLS 1.3 pre-shared key handshakes don't use certificates, and their policy decides whether certificate
+            // handshakes are allowed at all. Not currently supported with RPK.
+            let usesTLS13PreSharedKeys =
+                self.tls13PreSharedKeyClientCallback != nil || self.tls13PreSharedKeyServerCallback != nil
             if usesTLS13PreSharedKeys {
                 throw NIOSSLExtraError.invalidRawPublicKeyConfiguration(
                     reason: "rawPublicKeyIdentity can't be combined with TLS 1.3 pre-shared keys"

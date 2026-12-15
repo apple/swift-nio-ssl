@@ -355,8 +355,7 @@ public final class NIOSSLContext {
 
         // Validate the raw public key and TLS 1.3 pre-shared key configurations up front, so that invalid
         // configurations fail before we do any other work. Raw public keys go first: NIOSSL doesn't support
-        // combining them with TLS 1.3 pre-shared keys yet, so asking for whatever else the pre-shared keys need
-        // wouldn't help.
+        // combining them with TLS 1.3 pre-shared keys yet.
         try configuration.validateRawPublicKeySettings()
         let tls13PreSharedKeySettings = try configuration.resolveTLS13PreSharedKeySettings()
 
@@ -727,8 +726,6 @@ extension NIOSSLContext {
         }
 
         // A credential must not be modified after it's added, so configure it first.
-        // `SSL_CTX_set_signing_algorithm_prefs` only covers the X.509 identity. Use the user's list rather than
-        // `resolvedSigningSignatureAlgorithms`: the algorithms of a custom X.509 key mustn't restrict this key.
         if let signingAlgorithms {
             let returnCode =
                 signingAlgorithms
