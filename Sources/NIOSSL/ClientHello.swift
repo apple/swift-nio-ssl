@@ -33,6 +33,11 @@ internal struct ClientHello: ~Copyable, ~Escapable {
 
     /// The extensions in this ClientHello.
     var extensions: Extensions {
+        // The compiler synthesizes a `read` accessor for this getter, because it returns a non-copyable type. In release
+        // builds with `-enable-testing`, Swift 6.3 crashes in CrossModuleOptimization if the getter is inlined into that
+        // accessor. Keeping the getter out of line avoids that. Swift 6.4 fixes the crash
+        // (https://github.com/swiftlang/swift/pull/87905), so this can go once we drop Swift 6.3.
+        @inline(never)
         @_lifetime(copy self)
         get {
             Extensions(self.extensionBytes)
@@ -53,6 +58,8 @@ extension ClientHello {
 
         /// The `supported_versions` extension, if the client sent one.
         var supportedVersions: SupportedVersionsExtension? {
+            // See `ClientHello.extensions` for why this is `@inline(never)`.
+            @inline(never)
             @_lifetime(copy self)
             get {
                 guard let body = self.find(type: UInt16(TLSEXT_TYPE_supported_versions)) else {
@@ -64,6 +71,8 @@ extension ClientHello {
 
         /// The `pre_shared_key` extension, if the client sent one.
         var preSharedKey: PreSharedKeyExtension? {
+            // See `ClientHello.extensions` for why this is `@inline(never)`.
+            @inline(never)
             @_lifetime(copy self)
             get {
                 guard let body = self.find(type: UInt16(TLSEXT_TYPE_pre_shared_key)) else {
