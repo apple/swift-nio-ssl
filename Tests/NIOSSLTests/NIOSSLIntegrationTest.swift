@@ -1502,23 +1502,32 @@ class NIOSSLIntegrationTest: XCTestCase {
         var configuration = NIOSSLHandler.Configuration()
         configuration.maximumPreservedOutboundBufferCapacity = limit
         let serverHandler = NIOSSLServerHandler(context: try configuredSSLContext(), configuration: configuration)
+        let clientHandler = try NIOSSLClientHandler(
+            context: try configuredClientContext(),
+            serverHostname: "localhost",
+            configuration: configuration
+        )
 
         let b2b = BackToBackEmbeddedChannel()
-        try b2b.client.pipeline.syncOperations.addHandler(
-            try NIOSSLClientHandler(context: try configuredClientContext(), serverHostname: "localhost")
-        )
+        try b2b.client.pipeline.syncOperations.addHandler(clientHandler)
         try b2b.server.pipeline.syncOperations.addHandler(serverHandler)
         try b2b.connectInMemory()
 
-        // A large write grows the outbound buffer past the limit...
-        b2b.server.writeAndFlush(ByteBuffer(repeating: 0, count: 8 * limit), promise: nil)
-        try b2b.interactInMemory()
-        XCTAssertGreaterThan(try XCTUnwrap(serverHandler._testOnly_outboundBufferCapacity), limit)
+        let sides: [(EmbeddedChannel, NIOSSLHandler)] = [(b2b.server, serverHandler), (b2b.client, clientHandler)]
+        for (channel, handler) in sides {
+            // A large write grows the outbound buffer past the limit...
+            channel.writeAndFlush(ByteBuffer(repeating: 0, count: 8 * limit), promise: nil)
+            try b2b.interactInMemory()
+            XCTAssertGreaterThan(try XCTUnwrap(handler._testOnly_outboundBufferCapacity), limit)
 
-        // ...and the next write must shrink it back down to the limit.
-        b2b.server.writeAndFlush(ByteBuffer(repeating: 0, count: 1), promise: nil)
+            // ...and the next write must shrink it back down to the limit.
+            channel.writeAndFlush(ByteBuffer(repeating: 0, count: 1), promise: nil)
+            try b2b.interactInMemory()
+            XCTAssertEqual(handler._testOnly_outboundBufferCapacity, limit)
+        }
+
+        b2b.client.close(promise: nil)
         try b2b.interactInMemory()
-        XCTAssertEqual(serverHandler._testOnly_outboundBufferCapacity, limit)
     }
 
     func testAddingTlsToActiveChannelStillHandshakes() throws {
