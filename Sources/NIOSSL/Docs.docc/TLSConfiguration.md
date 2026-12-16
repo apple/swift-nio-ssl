@@ -28,6 +28,7 @@
 ### Inspecting configuration ciphers
 
 - ``cipherSuites``
+- ``tls13CipherSuites``
 - ``verifySignatureAlgorithms``
 - ``signingSignatureAlgorithms``
 - ``cipherSuiteValues``

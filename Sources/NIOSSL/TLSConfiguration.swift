@@ -324,13 +324,34 @@ public struct TLSConfiguration {
     public var maximumTLSVersion: TLSVersion?
 
     /// The pre-TLS1.3 cipher suites supported by this handler. This uses the OpenSSL cipher string format.
-    /// TLS 1.3 cipher suites cannot be configured.
+    ///
+    /// TLS 1.3 cipher suites are configured separately, using ``tls13CipherSuites``.
     public var cipherSuites: String = defaultCipherSuites
+
+    /// The TLS 1.3 cipher suites this handler is willing to negotiate, in descending order of preference.
+    ///
+    /// TLS 1.3 cipher suites are configured separately from the pre-TLS 1.3 cipher suites in
+    /// ``cipherSuites``: neither list affects the other. Only TLS 1.3 cipher suites may appear here;
+    /// use the TLS 1.3 constants on ``NIOTLSCipher``, for example
+    /// ``NIOTLSCipher/TLS_AES_256_GCM_SHA384``.
+    /// BoringSSL configures TLS 1.3 cipher suites by protocol ID rather than with cipher strings, so
+    /// this property takes ``NIOTLSCipher`` values instead of a string.
+    ///
+    /// Passing `nil`, the default, leaves BoringSSL's built-in preference order in place. An empty
+    /// array has the same effect as `nil`: it does not disable TLS 1.3. To disable TLS 1.3, set
+    /// ``maximumTLSVersion`` to `.tlsv12` or lower.
+    ///
+    /// Setting unsupported, duplicate, or pre-TLS 1.3 cipher suites here causes creating a
+    /// ``NIOSSLContext`` from this configuration to throw a ``BoringSSLError``.
+    public var tls13CipherSuites: [NIOTLSCipher]? = nil
 
     /// TLS curves supported by this handler. Passing `nil` means that a built-in set of curves will be used.
     public var curves: [NIOTLSCurve]?
 
     /// Public property used to set the internal ``cipherSuites`` from ``NIOTLSCipher``.
+    ///
+    /// This property only covers pre-TLS 1.3 cipher suites. Use ``tls13CipherSuites`` to configure
+    /// TLS 1.3 cipher suites.
     public var cipherSuiteValues: [NIOTLSCipher] {
         get {
             guard let sslContext = try? NIOSSLContext(configuration: self) else {
@@ -652,6 +673,7 @@ extension TLSConfiguration {
 
         return self.minimumTLSVersion == comparing.minimumTLSVersion
             && self.maximumTLSVersion == comparing.maximumTLSVersion && self.cipherSuites == comparing.cipherSuites
+            && self.tls13CipherSuites == comparing.tls13CipherSuites
             && self.curves == comparing.curves && self.verifySignatureAlgorithms == comparing.verifySignatureAlgorithms
             && self.signingSignatureAlgorithms == comparing.signingSignatureAlgorithms
             && self.certificateVerification == comparing.certificateVerification
@@ -675,6 +697,7 @@ extension TLSConfiguration {
         hasher.combine(minimumTLSVersion)
         hasher.combine(maximumTLSVersion)
         hasher.combine(cipherSuites)
+        hasher.combine(tls13CipherSuites)
         hasher.combine(curves)
         hasher.combine(verifySignatureAlgorithms)
         hasher.combine(signingSignatureAlgorithms)
