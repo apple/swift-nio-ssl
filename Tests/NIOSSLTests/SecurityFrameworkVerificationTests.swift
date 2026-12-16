@@ -232,49 +232,49 @@ extension SecurityFrameworkVerificationTests {
         #if canImport(Darwin)
         // All certs here are PEM format, with the leading/trailing lines stripped.
 
-        // Not Valid Before: 2 Jul 2026 22:11:57 GMT
-        // Not Valid After: 16 Dec 2026 18:31:25 GMT
+        // Not Valid Before: 11 Nov 2026 19:08:23 GMT
+        // Not Valid After: 13 May 2027 17:54:00 GMT
         let leaf = """
-            MIIHeTCCBmGgAwIBAgIQbIae6QhrOwsVUsCrmmEzyTANBgkqhkiG9w0BAQsFADBR
+            MIIHdjCCBl6gAwIBAgIQTWD8d9+FeqjFN8sDRhH21TANBgkqhkiG9w0BAQsFADBR
             MQswCQYDVQQGEwJVUzETMBEGA1UEChMKQXBwbGUgSW5jLjEtMCsGA1UEAxMkQXBw
-            bGUgUHVibGljIEVWIFNlcnZlciBSU0EgQ0EgMSAtIEcxMB4XDTI2MDcwMjIyMTE1
-            N1oXDTI2MTIxNjE4MzEyNVowgccxHTAbBgNVBA8MFFByaXZhdGUgT3JnYW5pemF0
+            bGUgUHVibGljIEVWIFNlcnZlciBSU0EgQ0EgMSAtIEcxMB4XDTI2MTExMTE5MDgy
+            M1oXDTI3MDUxMzE3NTQwMFowgccxHTAbBgNVBA8MFFByaXZhdGUgT3JnYW5pemF0
             aW9uMRMwEQYLKwYBBAGCNzwCAQMTAlVTMRswGQYLKwYBBAGCNzwCAQIMCkNhbGlm
             b3JuaWExETAPBgNVBAUTCEMwODA2NTkyMQswCQYDVQQGEwJVUzETMBEGA1UECAwK
             Q2FsaWZvcm5pYTESMBAGA1UEBwwJQ3VwZXJ0aW5vMRMwEQYDVQQKDApBcHBsZSBJ
             bmMuMRYwFAYDVQQDDA13d3cuYXBwbGUuY29tMIIBIjANBgkqhkiG9w0BAQEFAAOC
-            AQ8AMIIBCgKCAQEAwYDkviVqjY6QnibFOpT1rrvKFWxay2NZ/BaX6y7jPogJ4UJZ
-            72XdytysqmM/fXattfZAQNXYJJc02cXXjnDYhKG2STTROoamKzb5IrzmIlBzq7Mm
-            re2zEGJ+/LpGqGnEL1DwY9X6YdMVmeAzA2dsT5/j842VXhif9F5eGYO0XlzLLJSt
-            dKM+5KsXQXxGvIueHcnLkCIWxWtZrWbi1VLcZxw7JuPYUI3cd7Uc/70RkVtkGnfz
-            I9fzmmFkcy7SR/MFInI/rRPjxSD7gbFKIS5mNzzuktqvfCmWaohDBy8BxXZ1YEFO
-            lRpvR/FDxkzix95cnXY2bV/zxOx58ReBh0f2cQIDAQABo4ID1DCCA9AwDAYDVR0T
+            AQ8AMIIBCgKCAQEAz5fr3mp5ALecF/+7iQs3e7RJAudfmsLPhr8tVLmP/40Hsmwm
+            ADOobUKxwn2lNPg+SpmMu2vGwc7nME22LlTyvXn4F4KEN9thuTEH9TU9bN4kBbdC
+            btHHWjl29oojiBJiYZBCI7+XVwxTM4DDAJAcRGw40y1mefnV4jjbwXto05W/oYyN
+            MGWOW9cfDTJT2ydYRbnmB5lBXOhamWm/Pg1FlY5h8oxgknUFsRlDQyp5fQmbUbfQ
+            foc+cLwOZOlOeJb7awZjM05tvSEnelOypDQCZbz2LZs16Uik3Pq463SGPASimx3C
+            QrzbHLd6SKjyVzNjlVqwsvHmc4z2q0e8AG5lNQIDAQABo4ID0TCCA80wDAYDVR0T
             AQH/BAIwADAfBgNVHSMEGDAWgBTTvcE8oM81uTTF1NvaEA5M3mr+WDB6BggrBgEF
             BQcBAQRuMGwwMgYIKwYBBQUHMAKGJmh0dHA6Ly9jZXJ0cy5hcHBsZS5jb20vYXBl
             dnNyc2ExZzEuZGVyMDYGCCsGAQUFBzABhipodHRwOi8vb2NzcC5hcHBsZS5jb20v
             b2NzcDAzLWFwZXZzcnNhMWcxMDEwPAYDVR0RBDUwM4IQd3d3LmFwcGxlLmNvbS5j
-            boIQaW1hZ2VzLmFwcGxlLmNvbYINd3d3LmFwcGxlLmNvbTBgBgNVHSAEWTBXMEgG
+            boINd3d3LmFwcGxlLmNvbYIQaW1hZ2VzLmFwcGxlLmNvbTBgBgNVHSAEWTBXMEgG
             BWeBDAEBMD8wPQYIKwYBBQUHAgEWMWh0dHBzOi8vd3d3LmFwcGxlLmNvbS9jZXJ0
             aWZpY2F0ZWF1dGhvcml0eS9wdWJsaWMwCwYJYIZIAYb9bAIBMBMGA1UdJQQMMAoG
             CCsGAQUFBwMBMDUGA1UdHwQuMCwwKqAooCaGJGh0dHA6Ly9jcmwuYXBwbGUuY29t
-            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
+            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
             """
 
         // Not Valid Before: 29 Apr 2020 12:55:34 GMT
