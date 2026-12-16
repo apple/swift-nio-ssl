@@ -24,6 +24,8 @@ import Musl
 import Glibc
 #elseif canImport(Android)
 import Android
+#elseif canImport(WASILibc)
+import WASILibc
 #else
 #error("unsupported os")
 #endif
@@ -788,6 +790,12 @@ extension NIOSSLContext {
             // This could be from a location like /etc/ssl/cert.pem as an example.
             SSL_CTX_set_client_CA_list(context, SSL_load_client_CA_file(path))
         } else if sendCANames, isDirectory {
+            #if os(WASI)
+            throw IOError(
+                errnoCode: ENOTSUP,
+                reason: "advertising CA names from a trust directory is unavailable on WASI"
+            )
+            #else
             // Match the c_rehash directory format and load the certificate based on this criteria.
             let certificateFilePaths = try DirectoryContents(path: path).filter {
                 try self._isRehashFormat(path: $0)
@@ -798,6 +806,7 @@ extension NIOSSLContext {
                 let cert = try NIOSSLCertificate(_file: symPath, format: .pem)
                 try addCACertificateNameToList(context: context, certificate: cert)
             }
+            #endif
         }
     }
 
@@ -1025,6 +1034,7 @@ extension Optional where Wrapped == String {
     }
 }
 
+#if !os(WASI)
 internal class DirectoryContents: Sequence, IteratorProtocol {
 
     typealias Element = String
@@ -1059,6 +1069,7 @@ internal class DirectoryContents: Sequence, IteratorProtocol {
         closedir(dir)
     }
 }
+#endif
 
 // Used as part of the `_isRehashFormat` format to determine whether the filename is a hexadecimal
 // filename and whether its extension is a decimal digit.
