@@ -180,7 +180,8 @@ struct TLS13CipherSuiteTests {
 
     @Test
     func testServerTLS13CipherSuitePreferenceOrderIsHonoured() throws {
-        // An explicitly configured TLS 1.3 list is an ordered server preference list.
+        // An explicitly configured TLS 1.3 list is a strict server preference order (unlike
+        // BoringSSL's default equal-preference groups).
         try self.assertHandshake(
             client: self.clientConfiguration(),
             server: self.serverConfiguration(tls13CipherSuites: [

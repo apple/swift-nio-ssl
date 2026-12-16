@@ -337,9 +337,13 @@ public struct TLSConfiguration {
     /// BoringSSL configures TLS 1.3 cipher suites by protocol ID rather than with cipher strings, so
     /// this property takes ``NIOTLSCipher`` values instead of a string.
     ///
-    /// Passing `nil`, the default, leaves BoringSSL's built-in preference order in place. An empty
-    /// array has the same effect as `nil`: it does not disable TLS 1.3. To disable TLS 1.3, set
-    /// ``maximumTLSVersion`` to `.tlsv12` or lower.
+    /// Passing `nil`, the default, leaves BoringSSL's built-in TLS 1.3 cipher list and preference rules
+    /// in place. An empty array has the same effect as `nil`: it does not disable TLS 1.3. To disable
+    /// TLS 1.3, set ``maximumTLSVersion`` to `.tlsv12` or lower.
+    ///
+    /// When non-empty, the order is significant: a client offers the suites in this order, and a
+    /// server uses it as its strict preference order (BoringSSL's built-in list groups some suites as
+    /// equal preference).
     ///
     /// Setting unsupported, duplicate, or pre-TLS 1.3 cipher suites here causes creating a
     /// ``NIOSSLContext`` from this configuration to throw a ``BoringSSLError``.
