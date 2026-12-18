@@ -471,6 +471,15 @@ internal final class SSLConnection {
             return nil
         }
     }
+
+    /// Returns the cipher suite negotiated for this connection, or `nil` if no cipher suite has been
+    /// negotiated yet.
+    func getNegotiatedCipherSuite() -> NIOTLSCipher? {
+        guard let cipher = SSL_get_current_cipher(self.ssl) else {
+            return nil
+        }
+        return NIOTLSCipher(SSL_CIPHER_get_protocol_id(cipher))
+    }
 }
 
 /// MARK: ConnectionRole
