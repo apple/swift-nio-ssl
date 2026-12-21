@@ -33,6 +33,25 @@ import Android
 // actually create any object that uses BoringSSL.
 internal let boringSSLIsInitialized: Bool = initializeBoringSSL()
 
+/// Default groups used when the user has not expressed a preference.
+///
+/// This is BoringSSL's default group list (x25519, secp256r1, secp384r1) with
+/// x25519_MLKEM768 prepended to enable post-quantum hybrid key exchange by default.
+private let defaultGroups: [UInt16] = [
+    NIOTLSCurve.x25519_MLKEM768.rawValue,
+    NIOTLSCurve.x25519.rawValue,
+    NIOTLSCurve.secp256r1.rawValue,
+    NIOTLSCurve.secp384r1.rawValue,
+]
+
+/// Returns the group IDs to configure on a context for the given curves preference.
+///
+/// When the user has expressed a preference (a non-nil array), it is honoured exactly.
+/// Otherwise, the default groups are used.
+private func resolveGroupIDs(for curves: [NIOTLSCurve]?) -> [UInt16] {
+    curves?.map { $0.rawValue } ?? defaultGroups
+}
+
 internal enum FileSystemObject {
     case directory
     case file
@@ -214,15 +233,16 @@ private func clientPSKCallback(
     let clientPSK = pskIdentity.key  // Key from the callback
     let clientIdentity = pskIdentity.identity
 
-    // Use max_identity_len so it does not trigger an overrun.
-    if clientIdentity.utf8.isEmpty || clientIdentity.utf8.count > max_identity_len {
+    // BoringSSL passes `max_identity_len` as the full size of its `identity` buffer (`PSK_MAX_IDENTITY_LEN` + 1),
+    // which includes capacity for the NUL terminator, so we reject any identity that would clobber the terminator.
+    if clientIdentity.utf8.isEmpty || clientIdentity.utf8.count > max_identity_len - 1 {
         return 0
     }
 
     // Map the output identity from the one passed back from the callback.
     // This helps populate the server callback for the key exchange.
-    let _ = clientIdentity.withCString { ptr in
-        memcpy(unwrappedIdentity, ptr, clientIdentity.utf8.count)
+    clientIdentity.utf8CString.withUnsafeBufferPointer { buffer in
+        _ = memcpy(unwrappedIdentity, buffer.baseAddress!, buffer.count)
     }
 
     if clientPSK.isEmpty || clientPSK.count > max_psk_len {
@@ -232,6 +252,36 @@ private func clientPSKCallback(
         memcpy(outputPSK, body.baseAddress!, body.count)
     }
     return UInt32(clientPSK.count)
+}
+
+/// The BoringSSL early callback, used by servers to look up TLS 1.3 pre-shared keys.
+private func tls13PreSharedKeySelectCertificateCallback(
+    clientHello: UnsafePointer<SSL_CLIENT_HELLO>?
+) -> ssl_select_cert_result_t {
+    guard let clientHello, let ssl = clientHello.pointee.ssl else {
+        preconditionFailure(
+            "SSL_CTX_set_select_certificate_cb was executed with an invalid client hello. Please file an issue."
+        )
+    }
+
+    guard #available(macOS 10.14.4, iOS 12.2, watchOS 5.2, tvOS 12.2, visionOS 1.0, *) else {
+        preconditionFailure("NIOSSLContext rejects TLS 1.3 pre-shared key server callbacks on this platform.")
+    }
+
+    let connection = SSLConnection.loadConnectionFromSSL(ssl)
+    return connection.selectTLS13PreSharedKeys(clientHello: ClientHello(borrowing: clientHello))
+}
+
+/// The BoringSSL info callback, used to record the selected TLS 1.3 pre-shared key.
+private func tls13PreSharedKeyInfoCallback(ssl: OpaquePointer?, type: CInt, value: CInt) {
+    guard let ssl, type & SSL_CB_HANDSHAKE_DONE != 0 else {
+        return
+    }
+
+    // The selected credential is only available while the handshake state exists, which it does during
+    // this callback.
+    let connection = SSLConnection.loadConnectionFromSSL(ssl)
+    connection.recordNegotiatedTLS13PreSharedKey()
 }
 
 private func sslContextCallback(ssl: OpaquePointer?, arg: UnsafeMutableRawPointer?) -> Int32 {
@@ -288,6 +338,8 @@ private func sslContextCallback(ssl: OpaquePointer?, arg: UnsafeMutableRawPointe
 public final class NIOSSLContext {
     fileprivate let sslContext: OpaquePointer
     private let callbackManager: CallbackManagerProtocol?
+    /// The TLS 1.3 pre-shared key settings, or `nil` if they aren't configured.
+    internal let tls13PreSharedKeySettings: TLSConfiguration.TLS13PreSharedKeySettings?
     private var keyLogManager: KeyLogCallbackManager?
     internal var pskClientConfigurationCallback: _NIOPSKClientIdentityProvider?
     internal var pskServerConfigurationCallback: _NIOPSKServerIdentityProvider?
@@ -300,172 +352,211 @@ public final class NIOSSLContext {
         callbackManager: CallbackManagerProtocol?
     ) throws {
         guard boringSSLIsInitialized else { fatalError("Failed to initialize BoringSSL") }
-        guard let context = CNIOBoringSSL_SSL_CTX_new(CNIOBoringSSL_TLS_method()) else {
+
+        // Validate the TLS 1.3 pre-shared key configuration up front, so that invalid configurations fail before we
+        // do any other work.
+        let tls13PreSharedKeySettings = try configuration.resolveTLS13PreSharedKeySettings()
+
+        guard let context = SSL_CTX_new(TLS_method()) else {
             fatalError("Failed to create new BoringSSL context")
         }
 
-        let minTLSVersion: CInt
-        switch configuration.minimumTLSVersion {
-        case .tlsv13:
-            minTLSVersion = TLS1_3_VERSION
-        case .tlsv12:
-            minTLSVersion = TLS1_2_VERSION
-        case .tlsv11:
-            minTLSVersion = TLS1_1_VERSION
-        case .tlsv1:
-            minTLSVersion = TLS1_VERSION
-        }
-        var returnCode = CNIOBoringSSL_SSL_CTX_set_min_proto_version(context, UInt16(minTLSVersion))
-        precondition(1 == returnCode)
-
-        let maxTLSVersion: CInt
-
-        switch configuration.maximumTLSVersion {
-        case .some(.tlsv1):
-            maxTLSVersion = TLS1_VERSION
-        case .some(.tlsv11):
-            maxTLSVersion = TLS1_1_VERSION
-        case .some(.tlsv12):
-            maxTLSVersion = TLS1_2_VERSION
-        case .some(.tlsv13), .none:
-            // Unset defaults to TLS1.3 for now. BoringSSL's default is TLS 1.2.
-            maxTLSVersion = TLS1_3_VERSION
-        }
-        returnCode = CNIOBoringSSL_SSL_CTX_set_max_proto_version(context, UInt16(maxTLSVersion))
-        precondition(1 == returnCode)
-
-        // Cipher suites. We just pass this straight to BoringSSL.
-        returnCode = CNIOBoringSSL_SSL_CTX_set_cipher_list(context, configuration.cipherSuites)
-        precondition(1 == returnCode)
-
-        // Curves list.
-        if let curves = configuration.curves {
-            returnCode =
-                curves
-                .map { $0.rawValue }
-                .withUnsafeBufferPointer { algo in
-                    CNIOBoringSSL_SSL_CTX_set1_group_ids(context, algo.baseAddress, algo.count)
-                }
-            if returnCode != 1 {
-                let errorStack = BoringSSLError.buildErrorStack()
-                throw BoringSSLError.unknownError(errorStack)
-            }
-        }
-
-        // Set the PSK Client Configuration callback.
-        if let pskClientConfigurationsCallback = configuration._pskClientIdentityProvider {
-            self.pskClientConfigurationCallback = pskClientConfigurationsCallback
-            CNIOBoringSSL_SSL_CTX_set_psk_client_callback(context, clientPSKCallback)
-        }
-
-        // Set the PSK Server Configuration callback.
-        if let pskServerConfigurationCallback = configuration._pskServerIdentityProvider {
-            self.pskServerConfigurationCallback = pskServerConfigurationCallback
-            CNIOBoringSSL_SSL_CTX_set_psk_server_callback(context, serverPSKCallback)
-        }
-
-        // Set the SSL Context Configuration callback.
-        // The state is managed on the connection.
-        if configuration.sslContextCallback != nil {
-            CNIOBoringSSL_SSL_CTX_set_cert_cb(context, sslContextCallback, nil)
-        }
-
-        // Set the hint no matter if it is client or server side.
-        if let pskHint = configuration.pskHint {
-            CNIOBoringSSL_SSL_CTX_use_psk_identity_hint(context, pskHint)
-        }
-
-        // On non-Linux platforms, when using the platform default trust roots, we make use of a
-        // custom verify callback. If we have also been presented with additional trust roots of
-        // type `.file`, we take the opportunity now to load them in memory to avoid doing so
-        // repeatedly on the request path.
-        //
-        // However, to avoid closely coupling this code with other parts (e.g. the platform-specific
-        // concerns, and the defaulting of `trustRoots` to `.default` when `nil`), we unilaterally
-        // convert any `additionalTrustRoots` of type `.file` to `.certificates`.
+        // Until every stored property is initialized, deinit won't run, so we must free the context ourselves if
+        // configuring it fails. Nothing can throw after that.
         var configuration = configuration
-        configuration.additionalTrustRoots = try configuration.additionalTrustRoots.map { trustRoots in
-            switch trustRoots {
-            case .file(let path):
-                return .certificates(try NIOSSLCertificate.fromPEMFile(path))
-            default:
-                return trustRoots
+        do {
+            // TLS 1.3 pre-shared keys require TLS 1.3, so we clamp the minimum version. The maximum version has been
+            // validated already.
+            let effectiveMinimumTLSVersion: TLSVersion
+            if tls13PreSharedKeySettings == nil {
+                effectiveMinimumTLSVersion = configuration.minimumTLSVersion
+            } else {
+                effectiveMinimumTLSVersion = .tlsv13
             }
-        }
 
-        // Configure certificate validation
-        try NIOSSLContext.configureCertificateValidation(
-            context: context,
-            verification: configuration.certificateVerification,
-            trustRoots: configuration.trustRoots,
-            additionalTrustRoots: configuration.additionalTrustRoots,
-            sendCANames: configuration.sendCANameList
-        )
+            let minTLSVersion: CInt
+            switch effectiveMinimumTLSVersion {
+            case .tlsv13:
+                minTLSVersion = TLS1_3_VERSION
+            case .tlsv12:
+                minTLSVersion = TLS1_2_VERSION
+            case .tlsv11:
+                minTLSVersion = TLS1_1_VERSION
+            case .tlsv1:
+                minTLSVersion = TLS1_VERSION
+            }
+            var returnCode = SSL_CTX_set_min_proto_version(context, UInt16(minTLSVersion))
+            precondition(1 == returnCode)
 
-        // Configure verification algorithms
-        if let verifySignatureAlgorithms = configuration.verifySignatureAlgorithms {
+            let maxTLSVersion: CInt
+
+            switch configuration.maximumTLSVersion {
+            case .some(.tlsv1):
+                maxTLSVersion = TLS1_VERSION
+            case .some(.tlsv11):
+                maxTLSVersion = TLS1_1_VERSION
+            case .some(.tlsv12):
+                maxTLSVersion = TLS1_2_VERSION
+            case .some(.tlsv13), .none:
+                // Unset defaults to TLS1.3 for now. BoringSSL's default is TLS 1.2.
+                maxTLSVersion = TLS1_3_VERSION
+            }
+            returnCode = SSL_CTX_set_max_proto_version(context, UInt16(maxTLSVersion))
+            precondition(1 == returnCode)
+
+            // Cipher suites. We just pass this straight to BoringSSL.
+            returnCode = SSL_CTX_set_cipher_list(context, configuration.cipherSuites)
+            precondition(1 == returnCode)
+
+            // Curves list.
+            let groupIDs = resolveGroupIDs(for: configuration.curves)
             returnCode =
-                verifySignatureAlgorithms
-                .map { $0.rawValue }
+                groupIDs
                 .withUnsafeBufferPointer { algo in
-                    CNIOBoringSSL_SSL_CTX_set_verify_algorithm_prefs(context, algo.baseAddress, algo.count)
+                    SSL_CTX_set1_group_ids(context, algo.baseAddress, algo.count)
                 }
             if returnCode != 1 {
                 let errorStack = BoringSSLError.buildErrorStack()
                 throw BoringSSLError.unknownError(errorStack)
             }
-        }
 
-        // Configure signing algorithms
-        if let signingSignatureAlgorithms = configuration.resolvedSigningSignatureAlgorithms {
-            returnCode =
-                signingSignatureAlgorithms
-                .map { $0.rawValue }
-                .withUnsafeBufferPointer { algo in
-                    CNIOBoringSSL_SSL_CTX_set_signing_algorithm_prefs(context, algo.baseAddress, algo.count)
-                }
-            if returnCode != 1 {
-                let errorStack = BoringSSLError.buildErrorStack()
-                throw BoringSSLError.unknownError(errorStack)
+            // Set the PSK Client Configuration callback.
+            if let pskClientConfigurationsCallback = configuration._pskClientIdentityProvider {
+                self.pskClientConfigurationCallback = pskClientConfigurationsCallback
+                SSL_CTX_set_psk_client_callback(context, clientPSKCallback)
             }
-        }
 
-        // If we were given a certificate chain to use, load it and its associated private key. Before
-        // we do, set up a passphrase callback if we need to.
-        if let callbackManager = callbackManager {
-            CNIOBoringSSL_SSL_CTX_set_default_passwd_cb(
-                context,
-                { globalBoringSSLPassphraseCallback(buf: $0, size: $1, rwflag: $2, u: $3) }
-            )
-            CNIOBoringSSL_SSL_CTX_set_default_passwd_cb_userdata(
-                context,
-                Unmanaged.passUnretained(callbackManager as AnyObject).toOpaque()
-            )
-        }
+            // Set the PSK Server Configuration callback.
+            if let pskServerConfigurationCallback = configuration._pskServerIdentityProvider {
+                self.pskServerConfigurationCallback = pskServerConfigurationCallback
+                SSL_CTX_set_psk_server_callback(context, serverPSKCallback)
+            }
 
-        let handle = UnsafeKeyAndChainTarget.sslContext(context)
-        try handle.useCertificateChain(configuration.certificateChain)
+            // Set the SSL Context Configuration callback.
+            // The state is managed on the connection.
+            if configuration.sslContextCallback != nil {
+                SSL_CTX_set_cert_cb(context, sslContextCallback, nil)
+            }
 
-        if let pkey = configuration.privateKey {
-            try handle.usePrivateKeySource(pkey)
-        }
+            // Set the hint no matter if it is client or server side.
+            if let pskHint = configuration.pskHint {
+                SSL_CTX_use_psk_identity_hint(context, pskHint)
+            }
 
-        if configuration.encodedApplicationProtocols.count > 0 {
-            try NIOSSLContext.setAlpnProtocols(configuration.encodedApplicationProtocols, context: context)
-            NIOSSLContext.setAlpnCallback(context: context)
-        }
+            // On non-Linux platforms, when using the platform default trust roots, we make use of a
+            // custom verify callback. If we have also been presented with additional trust roots of
+            // type `.file`, we take the opportunity now to load them in memory to avoid doing so
+            // repeatedly on the request path.
+            //
+            // However, to avoid closely coupling this code with other parts (e.g. the platform-specific
+            // concerns, and the defaulting of `trustRoots` to `.default` when `nil`), we unilaterally
+            // convert any `additionalTrustRoots` of type `.file` to `.certificates`.
+            configuration.additionalTrustRoots = try configuration.additionalTrustRoots.map { trustRoots in
+                switch trustRoots {
+                case .file(let path):
+                    return .certificates(try NIOSSLCertificate.fromPEMFile(path))
+                default:
+                    return trustRoots
+                }
+            }
 
-        // Add a key log callback.
-        if let keyLogCallback = configuration.keyLogCallback {
-            self.keyLogManager = KeyLogCallbackManager(callback: keyLogCallback)
-            try NIOSSLContext.setKeylogCallback(context: context)
-        } else {
-            self.keyLogManager = nil
+            // Configure certificate validation.
+            //
+            // PSK-only clients must not set SSL_VERIFY_PEER: BoringSSL treats that as willingness to accept
+            // certificate-authenticated servers. As certificates are never accepted, we skip this entirely. That also
+            // applies to servers using this context, which is fine: PSK-only servers never request client certificates.
+            let isPreSharedKeyOnlyClient = tls13PreSharedKeySettings?.isPreSharedKeyOnlyClient ?? false
+            if !isPreSharedKeyOnlyClient {
+                try NIOSSLContext.configureCertificateValidation(
+                    context: context,
+                    verification: configuration.certificateVerification,
+                    trustRoots: configuration.trustRoots,
+                    additionalTrustRoots: configuration.additionalTrustRoots,
+                    sendCANames: configuration.sendCANameList
+                )
+            }
+
+            // Configure verification algorithms
+            if let verifySignatureAlgorithms = configuration.verifySignatureAlgorithms {
+                returnCode =
+                    verifySignatureAlgorithms
+                    .map { $0.rawValue }
+                    .withUnsafeBufferPointer { algo in
+                        SSL_CTX_set_verify_algorithm_prefs(context, algo.baseAddress, algo.count)
+                    }
+                if returnCode != 1 {
+                    let errorStack = BoringSSLError.buildErrorStack()
+                    throw BoringSSLError.unknownError(errorStack)
+                }
+            }
+
+            // Configure signing algorithms
+            if let signingSignatureAlgorithms = configuration.resolvedSigningSignatureAlgorithms {
+                returnCode =
+                    signingSignatureAlgorithms
+                    .map { $0.rawValue }
+                    .withUnsafeBufferPointer { algo in
+                        SSL_CTX_set_signing_algorithm_prefs(context, algo.baseAddress, algo.count)
+                    }
+                if returnCode != 1 {
+                    let errorStack = BoringSSLError.buildErrorStack()
+                    throw BoringSSLError.unknownError(errorStack)
+                }
+            }
+
+            // If we were given a certificate chain to use, load it and its associated private key. Before
+            // we do, set up a passphrase callback if we need to.
+            if let callbackManager = callbackManager {
+                SSL_CTX_set_default_passwd_cb(
+                    context,
+                    { globalBoringSSLPassphraseCallback(buf: $0, size: $1, rwflag: $2, u: $3) }
+                )
+                SSL_CTX_set_default_passwd_cb_userdata(
+                    context,
+                    Unmanaged.passUnretained(callbackManager as AnyObject).toOpaque()
+                )
+            }
+
+            let handle = UnsafeKeyAndChainTarget.sslContext(context)
+            try handle.useCertificateChain(configuration.certificateChain)
+
+            if let pkey = configuration.privateKey {
+                try handle.usePrivateKeySource(pkey)
+            }
+
+            if configuration.encodedApplicationProtocols.count > 0 {
+                try NIOSSLContext.setAlpnProtocols(configuration.encodedApplicationProtocols, context: context)
+                NIOSSLContext.setAlpnCallback(context: context)
+            }
+
+            // Configure TLS 1.3 pre-shared keys. Both clients and servers add them to each connection once their callback
+            // has completed, so there's nothing to add to the context.
+            if let tls13PreSharedKeySettings {
+                SSL_CTX_set_info_callback(context, tls13PreSharedKeyInfoCallback)
+
+                if tls13PreSharedKeySettings.serverCallback != nil {
+                    // Servers look up pre-shared keys from the ClientHello, in the early callback.
+                    SSL_CTX_set_select_certificate_cb(context, tls13PreSharedKeySelectCertificateCallback)
+
+                    // Tickets from PSK handshakes resume without re-checking the PSK, so we don't issue them.
+                    SSL_CTX_set_options(context, UInt32(SSL_OP_NO_TICKET))
+                }
+            }
+
+            // Add a key log callback.
+            if let keyLogCallback = configuration.keyLogCallback {
+                self.keyLogManager = KeyLogCallbackManager(callback: keyLogCallback)
+                try NIOSSLContext.setKeylogCallback(context: context)
+            }
+        } catch {
+            SSL_CTX_free(context)
+            throw error
         }
 
         self.sslContext = context
         self.configuration = configuration
         self.callbackManager = callbackManager
+        self.tls13PreSharedKeySettings = tls13PreSharedKeySettings
 
         // Always make it possible to get from an SSL_CTX structure back to this.
         let ptrToSelf = Unmanaged.passUnretained(self).toOpaque()
@@ -511,14 +602,14 @@ public final class NIOSSLContext {
     /// Create a new connection object with the configuration from this
     /// context.
     internal func createConnection() -> SSLConnection? {
-        guard let ssl = CNIOBoringSSL_SSL_new(self.sslContext) else {
+        guard let ssl = SSL_new(self.sslContext) else {
             return nil
         }
 
         let conn = SSLConnection(ownedSSL: ssl, parentContext: self)
 
         // If we need to turn on the validation on Apple platforms, do it here.
-        #if canImport(Darwin)
+        #if canImport(Security)
         switch self.configuration.trustRoots {
         case .some(.default), .none:
             conn.setCustomVerificationCallback(
@@ -553,7 +644,7 @@ public final class NIOSSLContext {
     }
 
     deinit {
-        CNIOBoringSSL_SSL_CTX_free(self.sslContext)
+        SSL_CTX_free(self.sslContext)
     }
 }
 
@@ -565,7 +656,7 @@ extension NIOSSLContext {
         // We want to take the SSL pointer and extract the parent Swift object. These force-unwraps are for
         // safety: a correct NIO program can never fail to set these pointers, and if it does failing loudly is
         // more useful than failing quietly.
-        let parentCtx = CNIOBoringSSL_SSL_get_SSL_CTX(ssl)!
+        let parentCtx = SSL_get_SSL_CTX(ssl)!
         let parentPtr = CNIOBoringSSLShims_SSL_CTX_get_app_data(parentCtx)!
         let parentSwiftContext: NIOSSLContext = Unmanaged.fromOpaque(parentPtr).takeUnretainedValue()
         return parentSwiftContext
@@ -577,7 +668,7 @@ extension NIOSSLContext {
         // This copy should be done infrequently, so we don't worry too much about it.
         let protoBuf = protocols.reduce([UInt8](), +)
         let rc = protoBuf.withUnsafeBufferPointer {
-            CNIOBoringSSL_SSL_CTX_set_alpn_protos(context, $0.baseAddress!, $0.count)
+            SSL_CTX_set_alpn_protos(context, $0.baseAddress!, $0.count)
         }
 
         // Annoyingly this function reverses the error convention: 0 is success, non-zero is failure.
@@ -590,7 +681,7 @@ extension NIOSSLContext {
     private static func setAlpnCallback(context: OpaquePointer) {
         // This extra closure here is very silly, but it exists to allow us to avoid writing down the type of the first
         // argument. Combined with the helper above, the compiler will be able to solve its way to success here.
-        CNIOBoringSSL_SSL_CTX_set_alpn_select_cb(
+        SSL_CTX_set_alpn_select_cb(
             context,
             { alpnCallback(ssl: $0, out: $1, outlen: $2, in: $3, inlen: $4, appData: $5) },
             nil
@@ -614,16 +705,16 @@ extension NIOSSLContext {
     ) throws {
         switch verificationMode {
         case .peerCertificateRequired:
-            CNIOBoringSSL_SSL_CTX_set_verify(context, SSL_VERIFY_PEER | SSL_VERIFY_FAIL_IF_NO_PEER_CERT, nil)
+            SSL_CTX_set_verify(context, SSL_VERIFY_PEER | SSL_VERIFY_FAIL_IF_NO_PEER_CERT, nil)
         case .peerCertificatesOptional:
-            CNIOBoringSSL_SSL_CTX_set_verify(context, SSL_VERIFY_PEER, nil)
+            SSL_CTX_set_verify(context, SSL_VERIFY_PEER, nil)
         }
 
         // Also, set TRUSTED_FIRST to work around dumb clients that don't know what they're doing and send
         // untrusted root certs. X509_VERIFY_PARAM will or-in the flags, so we don't need to load them first.
         // This is get0 so we can just ignore the pointer, we don't have an owned ref.
-        let trustParams = CNIOBoringSSL_SSL_CTX_get0_param(context)!
-        CNIOBoringSSL_X509_VERIFY_PARAM_set_flags(trustParams, CUnsignedLong(X509_V_FLAG_TRUSTED_FIRST))
+        let trustParams = SSL_CTX_get0_param(context)!
+        X509_VERIFY_PARAM_set_flags(trustParams, CUnsignedLong(X509_V_FLAG_TRUSTED_FIRST))
 
         func configureTrustRoots(trustRoots: NIOSSLTrustRoots) throws {
             switch trustRoots {
@@ -666,7 +757,7 @@ extension NIOSSLContext {
     private static func addCACertificateNameToList(context: OpaquePointer, certificate: NIOSSLCertificate) throws {
         // Adds the CA name extracted from cert to the list of CAs sent to the client when requesting a client certificate.
         try certificate.withUnsafeMutableX509Pointer { ref in
-            guard 1 == CNIOBoringSSL_SSL_CTX_add_client_CA(context, ref) else {
+            guard 1 == SSL_CTX_add_client_CA(context, ref) else {
                 throw NIOSSLError.failedToLoadCertificate
             }
         }
@@ -686,7 +777,7 @@ extension NIOSSLContext {
         let result = path.withCString { (pointer) -> CInt in
             let file = !isDirectory ? pointer : nil
             let directory = isDirectory ? pointer : nil
-            return CNIOBoringSSL_SSL_CTX_load_verify_locations(context, file, directory)
+            return SSL_CTX_load_verify_locations(context, file, directory)
         }
 
         if result == 0 {
@@ -695,7 +786,7 @@ extension NIOSSLContext {
         } else if sendCANames, !isDirectory {
             // For single CA file, add the CA name from the trust root.
             // This could be from a location like /etc/ssl/cert.pem as an example.
-            CNIOBoringSSL_SSL_CTX_set_client_CA_list(context, CNIOBoringSSL_SSL_load_client_CA_file(path))
+            SSL_CTX_set_client_CA_list(context, SSL_load_client_CA_file(path))
         } else if sendCANames, isDirectory {
             // Match the c_rehash directory format and load the certificate based on this criteria.
             let certificateFilePaths = try DirectoryContents(path: path).filter {
@@ -711,9 +802,9 @@ extension NIOSSLContext {
     }
 
     private static func addRootCertificate(_ cert: NIOSSLCertificate, context: OpaquePointer) throws {
-        let store = CNIOBoringSSL_SSL_CTX_get_cert_store(context)!
+        let store = SSL_CTX_get_cert_store(context)!
         let rc = cert.withUnsafeMutableX509Pointer { ref in
-            CNIOBoringSSL_X509_STORE_add_cert(store, ref)
+            X509_STORE_add_cert(store, ref)
         }
         if 0 == rc {
             throw NIOSSLError.failedToLoadCertificate
@@ -724,10 +815,10 @@ extension NIOSSLContext {
         // Platform default trust is configured differently in different places.
         // On Linux, we use our searched heuristics to guess about where the platform trust store is.
         // On Darwin, we use a custom callback that is set later, in createConnection
-        #if os(Linux)
+        #if os(Linux) || os(FreeBSD)
         let result = rootCAFilePath.withCString { rootCAFilePointer in
             rootCADirectoryPath.withCString { rootCADirectoryPointer in
-                CNIOBoringSSL_SSL_CTX_load_verify_locations(context, rootCAFilePointer, rootCADirectoryPointer)
+                SSL_CTX_load_verify_locations(context, rootCAFilePointer, rootCADirectoryPointer)
             }
         }
 
@@ -737,7 +828,7 @@ extension NIOSSLContext {
         }
         #elseif os(Android)
         let result = rootCADirectoryPath.withCString { rootCADirectoryPointer in
-            CNIOBoringSSL_SSL_CTX_load_verify_locations(context, nil, rootCADirectoryPointer)
+            SSL_CTX_load_verify_locations(context, nil, rootCADirectoryPointer)
         }
 
         if result == 0 {
@@ -748,7 +839,7 @@ extension NIOSSLContext {
     }
 
     private static func setKeylogCallback(context: OpaquePointer) throws {
-        CNIOBoringSSL_SSL_CTX_set_keylog_callback(context) { (ssl, linePointer) in
+        SSL_CTX_set_keylog_callback(context) { (ssl, linePointer) in
             guard let ssl = ssl, let linePointer = linePointer else {
                 return
             }
@@ -764,26 +855,38 @@ extension NIOSSLContext {
     /// Takes a path and determines if the file at this path is of c_rehash format .
     internal static func _isRehashFormat(path: String) throws -> Bool {
         // Check if the element’s name matches the c_rehash symlink name format.
-        // The links created are of the form HHHHHHHH.D, where each H is a hexadecimal character and D is a single decimal digit.
+        // `openssl rehash` writes its links with `snprintf(..., "%08x.%s%d", ...)` (apps/rehash.c):
+        // eight hex characters, a period, a type infix that is empty for certificates and "r" for
+        // CRLs, and a decimal collision id that starts at 0 and counts up for every further
+        // certificate sharing the same subject name hash. The id is a plain %d, not one character,
+        // so ".10" and beyond are ordinary names and must be recognised here.
         let utf8PathView = path.utf8
         let utf8PathSplitView = utf8PathView.split(separator: UInt8(ascii: "/"))
 
-        // Make sure the path is at least 10 units long
-        guard let lastPathComponent = utf8PathSplitView.last,
-            lastPathComponent.count == 10
-        else { return false }
-        // Split into filename parts HHHHHHHH.D -> [[HHHHHHHH], [D]]
-        let filenameParts = lastPathComponent.split(separator: UInt8(ascii: "."))
+        guard let lastPathComponent = utf8PathSplitView.last else { return false }
 
-        // Double check that the extension did not fail to cast to an integer.
-        // Make sure that the filename is an 8 character hex based file name.
+        // Split into filename parts HHHHHHHH.D -> [[HHHHHHHH], [D]].
+        //
+        // The split must keep empty subsequences. With the default (omitting) behaviour a name
+        // such as "7f44456a..0", ".7f44456a.0" or "7f44456a.0." collapses to the same two parts
+        // as "7f44456a.0" and would be accepted, even though it has a period in a position
+        // `openssl rehash` never puts one. Keeping the empty pieces makes every stray period show
+        // up in the part count or as an empty part, so the checks below can reject it.
+        let filenameParts = lastPathComponent.split(
+            separator: UInt8(ascii: "."),
+            omittingEmptySubsequences: false
+        )
+
+        // Exactly one period, an 8 character hex filename before it and at least one decimal digit
+        // after it. No separate length check on the whole name is needed: those three conditions
+        // already pin it to 8 + 1 + digits.
         guard filenameParts.count == 2,
             let filename = filenameParts.first,
             let fileExtension = filenameParts.last,
-            fileExtension.count == 1,
             filename.count == 8,
             filename.allSatisfy({ $0.isHexDigit }),
-            fileExtension.first == UInt8(ascii: "0")
+            !fileExtension.isEmpty,
+            fileExtension.allSatisfy({ $0.isDecimalDigit })
         else { return false }
 
         // Check if the element is a symlink. If it is not, return false.
@@ -797,18 +900,29 @@ extension NIOSSLContext {
         #endif
 
         // Return true at this point because the file format is considered to be in rehash format and a symlink.
-        // Rehash format being "%08lx.%d" or HHHHHHHH.D
+        // Rehash format being "%08x.%s%d" with an empty infix, or HHHHHHHH.D where D is one or
+        // more decimal digits.
         return true
     }
 }
 
 extension NIOSSLContext {
+    /// Calls `body` with the underlying `SSL_CTX`, keeping this context alive until `body` returns.
+    ///
+    /// This is for tests that need to inspect or adjust the BoringSSL configuration. The pointer must not escape
+    /// `body`.
+    internal func _testOnly_withUnsafeSSLContext<Result>(_ body: (OpaquePointer) throws -> Result) rethrows -> Result {
+        try withExtendedLifetime(self) {
+            try body(self.sslContext)
+        }
+    }
+
     /// Exposes the CA Name list count from BoringSSL's STACK_OF(X509_NAME)
     func getX509NameListCount() -> Int {
-        guard let caNameList = CNIOBoringSSL_SSL_CTX_get_client_CA_list(self.sslContext) else {
+        guard let caNameList = SSL_CTX_get_client_CA_list(self.sslContext) else {
             return 0
         }
-        return CNIOBoringSSL_sk_X509_NAME_num(caNameList)
+        return CNIOBoringSSLShims_sk_X509_NAME_num(caNameList)
     }
 }
 
@@ -830,7 +944,7 @@ extension NIOSSLContext {
     fileprivate func withStackOfCipherSuiteBuffers<Result>(
         _ body: (NIOTLSCipherBuffers?) throws -> Result
     ) rethrows -> Result {
-        guard let stackPointer = CNIOBoringSSL_SSL_CTX_get_ciphers(self.sslContext) else {
+        guard let stackPointer = SSL_CTX_get_ciphers(self.sslContext) else {
             return try body(nil)
         }
         return try body(NIOTLSCipherBuffers(basePointer: stackPointer))
@@ -886,16 +1000,16 @@ extension NIOSSLContext.NIOTLSCipherBuffers: RandomAccessCollection {
     }
 
     var count: Int {
-        CNIOBoringSSL_sk_SSL_CIPHER_num(self.basePointer)
+        CNIOBoringSSLShims_sk_SSL_CIPHER_num(self.basePointer)
     }
 
     subscript(position: Index) -> NIOTLSCipher {
         precondition(position < self.endIndex)
         precondition(position >= self.startIndex)
-        guard let ptr = CNIOBoringSSL_sk_SSL_CIPHER_value(self.basePointer, position.index) else {
+        guard let ptr = CNIOBoringSSLShims_sk_SSL_CIPHER_value(self.basePointer, position.index) else {
             preconditionFailure("Unable to locate backing pointer.")
         }
-        let cipherID = CNIOBoringSSL_SSL_CIPHER_get_protocol_id(ptr)
+        let cipherID = SSL_CIPHER_get_protocol_id(ptr)
         return NIOTLSCipher(cipherID)
     }
 }
@@ -946,7 +1060,8 @@ internal class DirectoryContents: Sequence, IteratorProtocol {
     }
 }
 
-// Used as part of the `_isRehashFormat` format to determine if the filename is a hexadecimal filename.
+// Used as part of the `_isRehashFormat` format to determine whether the filename is a hexadecimal
+// filename and whether its extension is a decimal digit.
 extension UTF8.CodeUnit {
     private static let asciiZero = UInt8(ascii: "0")
     private static let asciiNine = UInt8(ascii: "9")
@@ -960,6 +1075,15 @@ extension UTF8.CodeUnit {
         case (.asciiZero)...(.asciiNine),
             (.asciiLowercaseA)...(.asciiLowercaseF),
             (.asciiUppercaseA)...(.asciiUppercaseF):
+            return true
+        default:
+            return false
+        }
+    }
+
+    var isDecimalDigit: Bool {
+        switch self {
+        case (.asciiZero)...(.asciiNine):
             return true
         default:
             return false

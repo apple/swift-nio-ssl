@@ -12,7 +12,7 @@
 //
 //===----------------------------------------------------------------------===//
 
-#if os(Linux) || os(FreeBSD)
+#if os(Linux)
 /// The path to the root CA bundle file.
 ///
 /// May be nil if we could not find the root CA bundle file.

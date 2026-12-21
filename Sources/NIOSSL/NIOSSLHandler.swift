@@ -68,6 +68,14 @@ public class NIOSSLHandler: ChannelInboundHandler, ChannelOutboundHandler, Remov
         self.storedContext?.channel
     }
 
+    internal var _testOnly_plaintextReadBufferCapacity: Int? {
+        self.plaintextReadBuffer?.capacity
+    }
+
+    internal var _testOnly_outboundBufferCapacity: Int? {
+        self.connection._testOnly_outboundBufferCapacity
+    }
+
     internal init(
         connection: SSLConnection,
         shutdownTimeout: TimeAmount,
@@ -91,11 +99,14 @@ public class NIOSSLHandler: ChannelInboundHandler, ChannelOutboundHandler, Remov
 
     public func handlerAdded(context: ChannelHandlerContext) {
         self.storedContext = context
-        self.connection.setAllocator(context.channel.allocator, maximumPreservedOutboundBufferCapacity: .max)
+        self.connection.setAllocator(
+            context.channel.allocator,
+            maximumPreservedOutboundBufferCapacity: self.configuration.maximumPreservedOutboundBufferCapacity
+        )
         self.connection.parentHandler = self
         self.connection.eventLoop = context.eventLoop
 
-        self.plaintextReadBuffer = context.channel.allocator.buffer(capacity: SSL_MAX_RECORD_SIZE)
+        self.plaintextReadBuffer = context.channel.allocator.buffer(capacity: 2 * SSL_MAX_RECORD_SIZE)
         // If this channel is already active, immediately begin handshaking.
         if context.channel.isActive {
             doHandshakeStep(context: context)
@@ -158,10 +169,13 @@ public class NIOSSLHandler: ChannelInboundHandler, ChannelOutboundHandler, Remov
         }
         let shutdownPromise = self.shutdownPromise
         self.shutdownPromise = nil
+        let closeOutputPromise = self.closeOutputPromise
+        self.closeOutputPromise = nil
         let closePromise = self.closePromise
         self.closePromise = nil
 
         shutdownPromise?.fail(channelError)
+        closeOutputPromise?.fail(channelError)
         closePromise?.fail(channelError)
         context.fireErrorCaught(channelError)
         discardBufferedActions(reason: channelError)
@@ -213,6 +227,8 @@ public class NIOSSLHandler: ChannelInboundHandler, ChannelOutboundHandler, Remov
 
     private func userInboundInputClosedTriggered(context: ChannelHandlerContext) {
         let channelError: NIOSSLError
+        let fatal: Bool
+
         switch self.state {
         case .inputClosed:
             return
@@ -226,6 +242,7 @@ public class NIOSSLHandler: ChannelInboundHandler, ChannelOutboundHandler, Remov
             // We use a synthetic error here as the error stack will be empty, and we should try to
             // provide some diagnostic help.
             channelError = NIOSSLError.handshakeFailed(.sslError([.eofDuringHandshake]))
+            fatal = true
         case .additionalVerification:
             // In this case the channel is going through the doHandshake steps and
             // a channelInactive is fired taking down the connection.
@@ -233,14 +250,32 @@ public class NIOSSLHandler: ChannelInboundHandler, ChannelOutboundHandler, Remov
             // We use a synthetic error here as the error stack will be empty, and we should try to
             // provide some diagnostic help.
             channelError = NIOSSLError.handshakeFailed(.sslError([.eofDuringAdditionalCertficiateChainValidation]))
+            fatal = true
         default:
             // This is a ragged EOF: we weren't sent a CLOSE_NOTIFY. We want to send a user
             // event to notify about this before we propagate channelInactive. We also want to fail all
             // these writes.
+            // Half closure is legitimate here, so we deliberately leave the state alone.
             channelError = NIOSSLError.uncleanShutdown
+            fatal = false
         }
+
+        if fatal {
+            // Mark the state terminal before invoking downstream handlers. Those handlers may
+            // synchronously complete an outstanding additional-verification future, which must
+            // not reactivate a connection whose input has already closed.
+            self.state = .closed
+        }
+
         context.fireErrorCaught(channelError)
         context.fireUserInboundEventTriggered(ChannelEvent.inputClosed)
+
+        if fatal {
+            // We have declared the handshake failed, so this connection can never be used: close it
+            // rather than leave it half-closed. Nothing else necessarily owns the closure, as NIO
+            // does not close on FIN when allowRemoteHalfClosure is set.
+            self.channelClose(context: context, reason: channelError)
+        }
     }
 
     public func write(context: ChannelHandlerContext, data: NIOAny, promise: EventLoopPromise<Void>?) {
@@ -252,7 +287,9 @@ public class NIOSSLHandler: ChannelInboundHandler, ChannelOutboundHandler, Remov
         case .idle, .handshaking, .additionalVerification:
             // we should not flush immediately as we have not completed the handshake and instead buffer the flush
             self.bufferFlush()
-        case .active, .unwrapping, .closing, .unwrapped, .inputClosed, .outputClosed, .closed:
+        case .closed:
+            self.discardBufferedActions(reason: ChannelError.ioOnClosedChannel)
+        case .active, .unwrapping, .closing, .unwrapped, .inputClosed, .outputClosed:
             self.bufferFlush()
             self.doUnbufferActions(context: context)
         }
@@ -359,6 +396,20 @@ public class NIOSSLHandler: ChannelInboundHandler, ChannelOutboundHandler, Remov
             ()
         }
 
+        // Clients look up their TLS 1.3 pre-shared keys before the handshake starts. This also fails if the context
+        // can't be used in this role: NIOSSLClientHandler rejects that at creation, but NIOSSLServerHandler can't throw.
+        switch self.connection.prepareTLS13PreSharedKeys() {
+        case .ready:
+            ()
+        case .pending:
+            self.state = .handshaking
+            return
+        case .failed(let error):
+            context.fireErrorCaught(error)
+            self.channelClose(context: context, reason: error)
+            return
+        }
+
         let result = self.connection.doHandshake()
 
         switch result {
@@ -366,6 +417,28 @@ public class NIOSSLHandler: ChannelInboundHandler, ChannelOutboundHandler, Remov
             state = .handshaking
             writeDataToNetwork(context: context, promise: nil)
         case .complete:
+            // A TLS 1.3 pre-shared key authenticates the peer, and no certificates are exchanged, so there is no
+            // certificate to validate.
+            if self.connection.negotiatedTLS13PreSharedKey != nil {
+                self.state = .active
+                self.completeHandshake(context: context)
+                return
+            }
+
+            // Peers that only accept pre-shared key handshakes are configured so that BoringSSL can't complete any
+            // other kind, so this should be unreachable. If it is ever reached we must fail closed.
+            if self.connection.parentContext.tls13PreSharedKeySettings?.requiresPreSharedKey == true {
+                assertionFailure(
+                    "Completed a handshake without a TLS 1.3 pre-shared key despite a preSharedKeyOnly policy."
+                )
+                let error = NIOSSLExtraError.invalidTLS13PreSharedKeyConfiguration(
+                    reason: "the handshake completed without a pre-shared key, but the policy is preSharedKeyOnly"
+                )
+                context.fireErrorCaught(error)
+                self.channelClose(context: context, reason: error)
+                return
+            }
+
             do {
                 try validateHostname(context: context)
             } catch {
@@ -376,23 +449,32 @@ public class NIOSSLHandler: ChannelInboundHandler, ChannelOutboundHandler, Remov
             }
 
             if let additionalPeerCertificateVerificationCallback = self.additionalPeerCertificateVerificationCallback {
-                state = .additionalVerification
-                guard let peerCertificate = connection.getPeerCertificate() else {
-                    preconditionFailure(
-                        """
-                            Couldn't get peer certificate after chain verification was successful.
-                            This should be impossible as we have a precondition during creation of this handler that requires certificate verification.
-                            Please file an issue.
-                        """
+                if let peerCertificate = connection.getPeerCertificate() {
+                    state = .additionalVerification
+                    additionalPeerCertificateVerificationCallback(peerCertificate, context.channel)
+                        .hop(to: context.eventLoop)
+                        .assumeIsolated()
+                        .whenComplete { result in
+                            self.completedAdditionalPeerCertificateVerification(result: result)
+                        }
+                    return
+                } else if self.connection.parentContext.configuration.certificateVerification.requiresPeerCertificate {
+                    // The peer presented no certificate even though verification required one.
+                    // BoringSSL sets `SSL_VERIFY_FAIL_IF_NO_PEER_CERT` for these modes, so it
+                    // should have failed the handshake before reaching `.complete`; this branch
+                    // should be unreachable. If it ever is reached we must fail closed rather
+                    // than accept an unauthenticated peer or silently skip the callback.
+                    assertionFailure(
+                        "Reached handshake completion with no peer certificate despite required certificate verification."
                     )
+                    let error = NIOSSLError.noCertificateToValidate
+                    context.fireErrorCaught(error)
+                    channelClose(context: context, reason: error)
+                    return
                 }
-                additionalPeerCertificateVerificationCallback(peerCertificate, context.channel)
-                    .hop(to: context.eventLoop)
-                    .assumeIsolated()
-                    .whenComplete { result in
-                        self.completedAdditionalPeerCertificateVerification(result: result)
-                    }
-                return
+                // Otherwise verification is optional and the peer presented no certificate: there
+                // is nothing to verify, so we skip the callback and accept the connection,
+                // consistent with `.optionalVerification`'s semantics.
             }
 
             state = .active
@@ -408,6 +490,11 @@ public class NIOSSLHandler: ChannelInboundHandler, ChannelOutboundHandler, Remov
             // If there's a failed custom context operation, we fire both errors.
             if let customContextError = self.connection.customContextManager?.loadContextError {
                 context.fireErrorCaught(customContextError)
+            }
+
+            // If there's a failed TLS 1.3 pre-shared key lookup, we fire both errors.
+            if let preSharedKeyError = self.connection.tls13PreSharedKeyLookupError {
+                context.fireErrorCaught(preSharedKeyError)
             }
 
             context.fireErrorCaught(NIOSSLError.handshakeFailed(err))
@@ -729,10 +816,14 @@ public class NIOSSLHandler: ChannelInboundHandler, ChannelOutboundHandler, Remov
         let shutdownPromise = self.shutdownPromise
         self.shutdownPromise = nil
 
+        let closeOutputPromise = self.closeOutputPromise
+        self.closeOutputPromise = nil
+
         let closePromise = self.closePromise
         self.closePromise = nil
 
         shutdownPromise?.fail(reason)
+        closeOutputPromise?.fail(reason)
         context.close(promise: closePromise)
     }
 
@@ -832,6 +923,17 @@ extension NIOSSLHandler {
     public var peerValidatedCertificateChain: ValidatedCertificateChain? {
         self.connection.customVerificationManager?.verificationMetadata?.validatedCertificateChain
     }
+
+    /// The identity of the TLS 1.3 external pre-shared key that authenticated this connection.
+    ///
+    /// This is `nil` before the handshake completes, and for connections that were authenticated with
+    /// certificates.
+    ///
+    /// This variable **is not thread-safe**: you **must** call it from the correct event
+    /// loop thread.
+    public var tls13PreSharedKeyIdentity: NIOTLS13PreSharedKey.Identity? {
+        self.connection.negotiatedTLS13PreSharedKey
+    }
 }
 
 extension Channel {
@@ -855,6 +957,14 @@ extension Channel {
             $0.peerValidatedCertificateChain
         }
     }
+
+    /// API to retrieve the identity of the TLS 1.3 pre-shared key that authenticated the connection.
+    /// See ``NIOSSLHandler/tls13PreSharedKeyIdentity``.
+    public func nioSSL_tls13PreSharedKeyIdentity() -> EventLoopFuture<NIOTLS13PreSharedKey.Identity?> {
+        self.pipeline.handler(type: NIOSSLHandler.self).map {
+            $0.tls13PreSharedKeyIdentity
+        }
+    }
 }
 
 extension ChannelPipeline.SynchronousOperations {
@@ -874,6 +984,13 @@ extension ChannelPipeline.SynchronousOperations {
     public func nioSSL_peerValidatedCertificateChain() throws -> ValidatedCertificateChain? {
         let handler = try self.handler(type: NIOSSLHandler.self)
         return handler.peerValidatedCertificateChain
+    }
+
+    /// API to retrieve the identity of the TLS 1.3 pre-shared key that authenticated the connection.
+    /// See ``NIOSSLHandler/tls13PreSharedKeyIdentity``.
+    public func nioSSL_tls13PreSharedKeyIdentity() throws -> NIOTLS13PreSharedKey.Identity? {
+        let handler = try self.handler(type: NIOSSLHandler.self)
+        return handler.tls13PreSharedKeyIdentity
     }
 }
 

@@ -68,7 +68,9 @@ where Bytes.Element == UInt8 {
             try self.userCallback { passphraseBytes in
                 // If we don't have enough space for the passphrase plus NUL, bail out.
                 guard passphraseBytes.count < buffer.count else { return }
-                _ = buffer.initialize(from: passphraseBytes.lazy.map { CChar($0) })
+                // CChar is signed on some platforms, so a value-preserving conversion traps on bytes >= 0x80.
+                // Copy the bit pattern instead.
+                _ = buffer.initialize(from: passphraseBytes.lazy.map { CChar(truncatingIfNeeded: $0) })
                 count = CInt(passphraseBytes.count)
 
                 // We need to add a NUL terminator, in case the user did not.
@@ -150,11 +152,11 @@ public final class NIOSSLPrivateKey {
         }
 
         let key = withExtendedLifetime(callbackManager) { callbackManager -> OpaquePointer? in
-            guard let bio = CNIOBoringSSL_BIO_new_fp(fileObject, BIO_NOCLOSE) else {
+            guard let bio = BIO_new_fp(fileObject, BIO_NOCLOSE) else {
                 return nil
             }
             defer {
-                CNIOBoringSSL_BIO_free(bio)
+                BIO_free(bio)
             }
 
             switch format {
@@ -162,17 +164,17 @@ public final class NIOSSLPrivateKey {
                 // This annoying conditional binding is used to work around the fact that I cannot pass
                 // a variable to a function pointer argument.
                 if let callbackManager = callbackManager {
-                    return CNIOBoringSSL_PEM_read_PrivateKey(
+                    return PEM_read_PrivateKey(
                         fileObject,
                         nil,
                         { globalBoringSSLPassphraseCallback(buf: $0, size: $1, rwflag: $2, u: $3) },
                         Unmanaged.passUnretained(callbackManager as AnyObject).toOpaque()
                     )
                 } else {
-                    return CNIOBoringSSL_PEM_read_PrivateKey(fileObject, nil, nil, nil)
+                    return PEM_read_PrivateKey(fileObject, nil, nil, nil)
                 }
             case .der:
-                return CNIOBoringSSL_d2i_PrivateKey_fp(fileObject, nil)
+                return d2i_PrivateKey_fp(fileObject, nil)
             }
         }
 
@@ -190,9 +192,9 @@ public final class NIOSSLPrivateKey {
         callbackManager: CallbackManagerProtocol?
     ) throws {
         let ref = bytes.withUnsafeBytes { (ptr) -> OpaquePointer? in
-            let bio = CNIOBoringSSL_BIO_new_mem_buf(ptr.baseAddress!, ptr.count)!
+            let bio = BIO_new_mem_buf(ptr.baseAddress!, ptr.count)!
             defer {
-                CNIOBoringSSL_BIO_free(bio)
+                BIO_free(bio)
             }
 
             return withExtendedLifetime(callbackManager) { callbackManager -> OpaquePointer? in
@@ -201,17 +203,17 @@ public final class NIOSSLPrivateKey {
                     if let callbackManager = callbackManager {
                         // This annoying conditional binding is used to work around the fact that I cannot pass
                         // a variable to a function pointer argument.
-                        return CNIOBoringSSL_PEM_read_bio_PrivateKey(
+                        return PEM_read_bio_PrivateKey(
                             bio,
                             nil,
                             { globalBoringSSLPassphraseCallback(buf: $0, size: $1, rwflag: $2, u: $3) },
                             Unmanaged.passUnretained(callbackManager as AnyObject).toOpaque()
                         )
                     } else {
-                        return CNIOBoringSSL_PEM_read_bio_PrivateKey(bio, nil, nil, nil)
+                        return PEM_read_bio_PrivateKey(bio, nil, nil, nil)
                     }
                 case .der:
-                    return CNIOBoringSSL_d2i_PrivateKey_bio(bio, nil)
+                    return d2i_PrivateKey_bio(bio, nil)
                 }
             }
         }
@@ -340,7 +342,7 @@ public final class NIOSSLPrivateKey {
     deinit {
         switch self.representation {
         case .native(let ref):
-            CNIOBoringSSL_EVP_PKEY_free(ref)
+            EVP_PKEY_free(ref)
         case .custom:
             // Merely dropping the ref is enough.
             ()
@@ -365,22 +367,22 @@ extension NIOSSLPrivateKey {
         of ref: OpaquePointer,
         _ body: (UnsafeRawBufferPointer) throws -> T
     ) throws -> T {
-        guard let bio = CNIOBoringSSL_BIO_new(CNIOBoringSSL_BIO_s_mem()) else {
+        guard let bio = BIO_new(BIO_s_mem()) else {
             fatalError("Failed to malloc for a BIO handler")
         }
 
         defer {
-            CNIOBoringSSL_BIO_free(bio)
+            BIO_free(bio)
         }
 
-        let rc = CNIOBoringSSL_i2d_PrivateKey_bio(bio, ref)
+        let rc = i2d_PrivateKey_bio(bio, ref)
         guard rc == 1 else {
             let errorStack = BoringSSLError.buildErrorStack()
             throw BoringSSLError.unknownError(errorStack)
         }
 
         var dataPtr: UnsafeMutablePointer<CChar>? = nil
-        let length = CNIOBoringSSL_BIO_get_mem_data(bio, &dataPtr)
+        let length = BIO_get_mem_data(bio, &dataPtr)
 
         guard let bytes = dataPtr.map({ UnsafeRawBufferPointer(start: $0, count: length) }) else {
             fatalError("Failed to map bytes from a private key")
@@ -424,7 +426,7 @@ extension NIOSSLPrivateKey: Equatable {
             // and anyway, BoringSSL considers "these keys aren't of the same type" to be an error, which is in my mind pretty ludicrous.
             return lhs.withUnsafeMutableEVPPKEYPointer { lhsRef in
                 rhs.withUnsafeMutableEVPPKEYPointer { rhsRef in
-                    CNIOBoringSSL_EVP_PKEY_cmp(lhsRef, rhsRef) == 1
+                    EVP_PKEY_cmp(lhsRef, rhsRef) == 1
                 }
             }
 
@@ -441,12 +443,21 @@ extension NIOSSLPrivateKey: Hashable {
     public func hash(into hasher: inout Hasher) {
         switch self.representation {
         case .native(let ref):
-            // Sadly, BoringSSL doesn't provide us with a nice key hashing function. We therefore have only two options:
-            // we can either serialize the key into DER and feed that into the hasher, or we can attempt to hash the key parameters directly.
-            // We could attempt the latter, but frankly it causes a lot of pain for minimal gain, so we don't bother. This incurs an allocation,
-            // but that's ok. We crash if we hit an error here, as there is no way to recover.
+            // Sadly, BoringSSL doesn't provide us with a nice key hashing function, so we serialize the key into DER and
+            // feed that into the hasher. We serialize the public key: `==` (EVP_PKEY_cmp) only compares public keys,
+            // and unlike i2d_PrivateKey, which only supports RSA, EC and DSA keys, i2d_PUBKEY supports every key type
+            // that NIOSSL can load. This incurs an allocation.
             hasher.combine(0)
-            try! NIOSSLPrivateKey.withUnsafeDERBuffer(of: ref) { hasher.combine(bytes: $0) }
+            var der: UnsafeMutablePointer<UInt8>? = nil
+            let length = withExtendedLifetime(self) {
+                i2d_PUBKEY(ref, &der)
+            }
+            // A native key always has a public key that BoringSSL can encode.
+            precondition(length > 0, "Failed to encode the public key of a private key")
+            defer {
+                OPENSSL_free(der)
+            }
+            hasher.combine(bytes: UnsafeRawBufferPointer(start: der, count: Int(length)))
         case .custom(let custom):
             hasher.combine(1)
             custom.hash(into: &hasher)
