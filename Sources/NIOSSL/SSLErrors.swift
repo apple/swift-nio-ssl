@@ -30,7 +30,7 @@ public struct BoringSSLInternalError: Equatable, CustomStringConvertible, Sendab
             // TODO(cory): This should become non-optional in the future, as it always succeeds.
             var scratchBuffer = [CChar](repeating: 0, count: 512)
             return scratchBuffer.withUnsafeMutableBufferPointer { pointer in
-                CNIOBoringSSL_ERR_error_string_n(errorCode, pointer.baseAddress!, pointer.count)
+                ERR_error_string_n(errorCode, pointer.baseAddress!, pointer.count)
                 let errorString = String(cString: pointer.baseAddress!)
                 return "\(errorString) at \(filepath):\(line)"
             }
@@ -157,6 +157,10 @@ extension BoringSSLError {
             // This is a terrible hack: we can't add cases to this enum, so we can't represent
             // this directly. In all cases this should be the same as wantCertificateVerify, so we'll just use that.
             return .wantCertificateVerify
+        case SSL_ERROR_PENDING_CERTIFICATE:
+            // As above, we can't add a case for this. It's semantically equivalent to waiting for a certificate
+            // lookup, so we use that.
+            return .wantX509Lookup
         case SSL_ERROR_SSL:
             return .sslError(buildErrorStack())
         default:
@@ -170,7 +174,7 @@ extension BoringSSLError {
         while true {
             var file: UnsafePointer<CChar>? = nil
             var line: CInt = 0
-            let errorCode = CNIOBoringSSL_ERR_get_error_line(&file, &line)
+            let errorCode = ERR_get_error_line(&file, &line)
             if errorCode == 0 { break }
             let fileAsString = String(cString: file!)
             errorStack.append(BoringSSLInternalError(errorCode: errorCode, filename: fileAsString, line: UInt(line)))
@@ -217,6 +221,9 @@ extension NIOSSLExtraError {
         case invalidSNIHostname
         case unknownPrivateKeyFileType
         case noForwardProgress
+        case invalidTLS13PreSharedKey
+        case invalidTLS13PreSharedKeyConfiguration
+        case failedToLoadPublicKey
     }
 }
 
@@ -259,6 +266,33 @@ extension NIOSSLExtraError {
     /// it would potentially spin loop indefinitely.
     static let noForwardProgress = NIOSSLExtraError(baseError: .noForwardProgress, description: nil)
 
+    /// A ``NIOTLS13PreSharedKey`` could not be created because its parameters are invalid.
+    public static let invalidTLS13PreSharedKey = NIOSSLExtraError(
+        baseError: .invalidTLS13PreSharedKey,
+        description: nil
+    )
+
+    /// The TLS 1.3 pre-shared key settings of a ``TLSConfiguration`` conflict with other settings.
+    public static let invalidTLS13PreSharedKeyConfiguration = NIOSSLExtraError(
+        baseError: .invalidTLS13PreSharedKeyConfiguration,
+        description: nil
+    )
+
+    @inline(never)
+    internal static func invalidTLS13PreSharedKey(reason: String) -> NIOSSLExtraError {
+        let description = "Invalid TLS 1.3 pre-shared key: \(reason)"
+        return NIOSSLExtraError(baseError: .invalidTLS13PreSharedKey, description: description)
+    }
+
+    @inline(never)
+    internal static func invalidTLS13PreSharedKeyConfiguration(reason: String) -> NIOSSLExtraError {
+        let description = "Invalid TLS 1.3 pre-shared key configuration: \(reason)"
+        return NIOSSLExtraError(baseError: .invalidTLS13PreSharedKeyConfiguration, description: description)
+    }
+
+    /// The bytes couldn't be parsed as a supported public key.
+    internal static let failedToLoadPublicKey = NIOSSLExtraError(baseError: .failedToLoadPublicKey, description: nil)
+
     @inline(never)
     internal static func failedToValidateHostname(expectedName: String) -> NIOSSLExtraError {
         let description = "Couldn't find \(expectedName) in certificate from peer"
@@ -281,6 +315,12 @@ extension NIOSSLExtraError {
     internal static func unknownPrivateKeyFileType(path: String) -> NIOSSLExtraError {
         let description = "Unknown private key file type for \(path)"
         return NIOSSLExtraError(baseError: .unknownPrivateKeyFileType, description: description)
+    }
+
+    @inline(never)
+    internal static func failedToLoadPublicKey(reason: String) -> NIOSSLExtraError {
+        let description = "Couldn't load the public key: \(reason)"
+        return NIOSSLExtraError(baseError: .failedToLoadPublicKey, description: description)
     }
 }
 

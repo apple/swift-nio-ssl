@@ -132,8 +132,8 @@ public struct NIOTLSCipher: RawRepresentable, Hashable, Sendable {
     public static let TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256 = NIOTLSCipher(rawValue: 0xCCA9)
 
     var standardName: String {
-        let boringSSLCipher = CNIOBoringSSL_SSL_get_cipher_by_value(self.rawValue)
-        return String(cString: CNIOBoringSSL_SSL_CIPHER_standard_name(boringSSLCipher))
+        let boringSSLCipher = SSL_get_cipher_by_value(self.rawValue)
+        return String(cString: SSL_CIPHER_standard_name(boringSSLCipher))
     }
 }
 
@@ -441,6 +441,43 @@ public struct TLSConfiguration {
     /// Optional PSK hint to be used during SSLContext create.
     public var pskHint: String? = nil
 
+    /// The callback a client uses to choose the TLS 1.3 external pre-shared keys to offer to a server.
+    ///
+    /// When this is set, the connection requires TLS 1.3: the effective minimum TLS version is raised to
+    /// ``TLSVersion/tlsv13``, and creating a ``NIOSSLContext`` fails if ``maximumTLSVersion`` is lower than that.
+    /// Whether the client also accepts certificate handshakes is controlled by ``tls13PreSharedKeyPolicy``.
+    ///
+    /// The callback runs once per connection, before the ClientHello is sent. Every key it returns is offered in the
+    /// ClientHello, so each key increases the size of the handshake.
+    ///
+    /// A configuration may set both this and ``tls13PreSharedKeyServerCallback``, to be used by both clients and
+    /// servers. If it only sets ``tls13PreSharedKeyServerCallback``, it can't be used by clients. This is distinct from
+    /// the TLS 1.2 PSK support provided by ``pskClientProvider``.
+    public var tls13PreSharedKeyClientCallback: NIOTLS13PreSharedKeyClientCallback? = nil
+
+    /// The callback a server uses to look up TLS 1.3 external pre-shared keys offered by a client.
+    ///
+    /// When this is set, the connection requires TLS 1.3: the effective minimum TLS version is raised to
+    /// ``TLSVersion/tlsv13``, and creating a ``NIOSSLContext`` fails if ``maximumTLSVersion`` is lower than that.
+    /// Whether the server also accepts certificate handshakes is controlled by ``tls13PreSharedKeyPolicy``.
+    ///
+    /// Servers configured with this callback do not issue TLS session tickets, so every connection performs
+    /// a full handshake and re-checks the pre-shared key.
+    ///
+    /// This callback requires macOS 10.14.4, iOS 12.2, tvOS 12.2, watchOS 5.2, or later. On earlier versions,
+    /// creating a ``NIOSSLContext`` fails.
+    ///
+    /// A configuration may set both this and ``tls13PreSharedKeyClientCallback``, to be used by both clients and
+    /// servers. If it only sets ``tls13PreSharedKeyClientCallback``, it can't be used by servers. This is distinct from
+    /// the TLS 1.2 PSK support provided by ``pskServerProvider``.
+    public var tls13PreSharedKeyServerCallback: NIOTLS13PreSharedKeyServerCallback? = nil
+
+    /// Which kinds of handshake a peer configured with TLS 1.3 pre-shared keys accepts.
+    ///
+    /// Has no effect unless ``tls13PreSharedKeyClientCallback`` or ``tls13PreSharedKeyServerCallback`` is set.
+    /// Defaults to ``NIOTLS13PreSharedKeyPolicy/preSharedKeyOnly``.
+    public var tls13PreSharedKeyPolicy: NIOTLS13PreSharedKeyPolicy = .preSharedKeyOnly
+
     /// The application protocols to use in the connection. Should be an ordered list of ASCII
     /// strings representing the ALPN identifiers of the protocols to negotiate. For clients,
     /// the protocols will be offered in the order given. For servers, the protocols will be matched
@@ -549,6 +586,14 @@ private struct ClosureBits: Hashable {
         var callback: NIOSSLContextCallback?
     }
 
+    private struct TLS13PreSharedKeyClientCallbackBox {
+        var callback: NIOTLS13PreSharedKeyClientCallback?
+    }
+
+    private struct TLS13PreSharedKeyServerCallbackBox {
+        var callback: NIOTLS13PreSharedKeyServerCallback?
+    }
+
     private var function: UInt
     private var context: UInt
 
@@ -558,6 +603,14 @@ private struct ClosureBits: Hashable {
 
     init(_ closure: NIOSSLContextCallback?) {
         self.init(SSLContextCallbackBox(callback: closure))
+    }
+
+    init(_ closure: NIOTLS13PreSharedKeyClientCallback?) {
+        self.init(TLS13PreSharedKeyClientCallbackBox(callback: closure))
+    }
+
+    init(_ closure: NIOTLS13PreSharedKeyServerCallback?) {
+        self.init(TLS13PreSharedKeyServerCallbackBox(callback: closure))
     }
 
     // Never call this with the closure directly, only the boxes.
@@ -592,6 +645,10 @@ extension TLSConfiguration {
         }
         let isSSLContextCallbackEqual =
             ClosureBits(self.sslContextCallback) == ClosureBits(comparing.sslContextCallback)
+        let isTLS13PreSharedKeyClientCallbackEqual =
+            ClosureBits(self.tls13PreSharedKeyClientCallback) == ClosureBits(comparing.tls13PreSharedKeyClientCallback)
+        let isTLS13PreSharedKeyServerCallbackEqual =
+            ClosureBits(self.tls13PreSharedKeyServerCallback) == ClosureBits(comparing.tls13PreSharedKeyServerCallback)
 
         return self.minimumTLSVersion == comparing.minimumTLSVersion
             && self.maximumTLSVersion == comparing.maximumTLSVersion && self.cipherSuites == comparing.cipherSuites
@@ -604,7 +661,9 @@ extension TLSConfiguration {
             && self.shutdownTimeout == comparing.shutdownTimeout && isKeyLoggerCallbacksEqual
             && self.renegotiationSupport == comparing.renegotiationSupport
             && self.sendCANameList == comparing.sendCANameList && isSSLContextCallbackEqual && isPSKClientProviderEqual
-            && isPSKServerProviderEqual && self.pskHint == comparing.pskHint
+            && isPSKServerProviderEqual && self.pskHint == comparing.pskHint && isTLS13PreSharedKeyClientCallbackEqual
+            && isTLS13PreSharedKeyServerCallbackEqual
+            && self.tls13PreSharedKeyPolicy == comparing.tls13PreSharedKeyPolicy
     }
 
     /// Returns a best effort hash of this TLS configuration.
@@ -637,6 +696,9 @@ extension TLSConfiguration {
         }
         hasher.combine(ClosureBits(sslContextCallback))
         hasher.combine(pskHint)
+        hasher.combine(ClosureBits(self.tls13PreSharedKeyClientCallback))
+        hasher.combine(ClosureBits(self.tls13PreSharedKeyServerCallback))
+        hasher.combine(self.tls13PreSharedKeyPolicy)
     }
 
     /// Creates a TLS configuration for use with client-side contexts.
@@ -729,6 +791,42 @@ extension TLSConfiguration {
             pskServerProvider: nil,
             pskHint: nil
         )
+    }
+
+    /// Creates a TLS configuration for clients that authenticate servers using TLS 1.3 external pre-shared keys.
+    ///
+    /// The returned configuration requires TLS 1.3 and only accepts pre-shared key handshakes
+    /// (``NIOTLS13PreSharedKeyPolicy/preSharedKeyOnly``). The certificate verification settings are the same as
+    /// ``makeClientConfiguration()``: they have no effect unless ``tls13PreSharedKeyPolicy`` is changed to
+    /// ``NIOTLS13PreSharedKeyPolicy/preSharedKeyOrCertificate``.
+    ///
+    /// - parameter preSharedKeyCallback: The callback used to choose the pre-shared keys to offer to each server.
+    public static func makeTLS13PreSharedKeyClientConfiguration(
+        preSharedKeyCallback: @escaping NIOTLS13PreSharedKeyClientCallback
+    ) -> TLSConfiguration {
+        var configuration = TLSConfiguration.makeClientConfiguration()
+        configuration.minimumTLSVersion = .tlsv13
+        configuration.maximumTLSVersion = .tlsv13
+        configuration.tls13PreSharedKeyClientCallback = preSharedKeyCallback
+        configuration.tls13PreSharedKeyPolicy = .preSharedKeyOnly
+        return configuration
+    }
+
+    /// Creates a TLS configuration for servers that authenticate clients using TLS 1.3 external pre-shared keys.
+    ///
+    /// The returned configuration requires TLS 1.3, has no certificate, and only accepts pre-shared key
+    /// handshakes (``NIOTLS13PreSharedKeyPolicy/preSharedKeyOnly``).
+    ///
+    /// - parameter preSharedKeyCallback: The callback used to look up the pre-shared keys offered by clients.
+    public static func makeTLS13PreSharedKeyServerConfiguration(
+        preSharedKeyCallback: @escaping NIOTLS13PreSharedKeyServerCallback
+    ) -> TLSConfiguration {
+        var configuration = TLSConfiguration.makePreSharedKeyConfiguration()
+        configuration.minimumTLSVersion = .tlsv13
+        configuration.maximumTLSVersion = .tlsv13
+        configuration.tls13PreSharedKeyServerCallback = preSharedKeyCallback
+        configuration.tls13PreSharedKeyPolicy = .preSharedKeyOnly
+        return configuration
     }
 
     /// Create a TLS configuration for use with server-side contexts that expect to validate a client
@@ -1159,5 +1257,128 @@ extension NIOSSLPrivateKeySource {
         case .privateKey(let key):
             return key.customSigningAlgorithms
         }
+    }
+}
+
+// MARK: TLS 1.3 pre-shared keys
+
+extension TLSConfiguration {
+    /// The TLS 1.3 external pre-shared key settings of a configuration, once validated.
+    internal struct TLS13PreSharedKeySettings: Sendable {
+        /// Which kinds of handshake are accepted.
+        internal var policy: NIOTLS13PreSharedKeyPolicy
+
+        /// The callback clients use to choose pre-shared keys. `nil` if the configuration can't be used by clients.
+        internal var clientCallback: NIOTLS13PreSharedKeyClientCallback?
+
+        /// The callback servers use to look up pre-shared keys. `nil` if the configuration can't be used by servers.
+        internal var serverCallback: NIOTLS13PreSharedKeyServerCallback?
+
+        /// An error explaining why connections in the given role can't use these settings, if they can't.
+        ///
+        /// A connection without a callback for its role would have no pre-shared keys, and could end up accepting a
+        /// certificate handshake the policy doesn't allow, so it must not handshake at all.
+        internal func roleError(for role: SSLConnection.ConnectionRole) -> NIOSSLExtraError? {
+            switch role {
+            case .client where self.clientCallback == nil:
+                return .invalidTLS13PreSharedKeyConfiguration(
+                    reason: "tls13PreSharedKeyServerCallback is set without tls13PreSharedKeyClientCallback, so the "
+                        + "context can't be used by clients"
+                )
+            case .server where self.serverCallback == nil:
+                return .invalidTLS13PreSharedKeyConfiguration(
+                    reason: "tls13PreSharedKeyClientCallback is set without tls13PreSharedKeyServerCallback, so the "
+                        + "context can't be used by servers"
+                )
+            case .client, .server:
+                return nil
+            }
+        }
+
+        /// Whether every handshake must be authenticated with a TLS 1.3 pre-shared key.
+        internal var requiresPreSharedKey: Bool {
+            !self.policy.allowsCertificates
+        }
+
+        // Whether this configuration represents a client that requires the server to present a TLS 1.3 pre-shared key.
+        internal var isPreSharedKeyOnlyClient: Bool {
+            self.clientCallback != nil && self.requiresPreSharedKey
+        }
+    }
+
+    /// Validates the TLS 1.3 pre-shared key settings against the rest of the configuration.
+    ///
+    /// - returns: The validated settings, or `nil` if TLS 1.3 pre-shared keys aren't configured.
+    /// - throws: ``NIOSSLExtraError/invalidTLS13PreSharedKeyConfiguration`` if the settings conflict.
+    internal func resolveTLS13PreSharedKeySettings() throws -> TLS13PreSharedKeySettings? {
+        let settings = TLS13PreSharedKeySettings(
+            policy: self.tls13PreSharedKeyPolicy,
+            clientCallback: self.tls13PreSharedKeyClientCallback,
+            serverCallback: self.tls13PreSharedKeyServerCallback
+        )
+        guard settings.clientCallback != nil || settings.serverCallback != nil else {
+            return nil
+        }
+
+        func fail(_ reason: String) -> NIOSSLExtraError {
+            NIOSSLExtraError.invalidTLS13PreSharedKeyConfiguration(reason: reason)
+        }
+
+        if let maximumTLSVersion = self.maximumTLSVersion, maximumTLSVersion != .tlsv13 {
+            throw fail("TLS 1.3 pre-shared keys require TLS 1.3, but maximumTLSVersion is \(maximumTLSVersion)")
+        }
+
+        if self._pskClientIdentityProvider != nil || self._pskServerIdentityProvider != nil || self.pskHint != nil {
+            throw fail(
+                "TLS 1.3 pre-shared keys require TLS 1.3, so TLS 1.2 PSK settings (pskClientProvider, "
+                    + "pskServerProvider, and pskHint) cannot also be set"
+            )
+        }
+
+        // Clients perform certificate handshakes with the settings below, so they must verify the certificate.
+        let isFallbackClient = settings.clientCallback != nil && settings.policy.allowsCertificates
+        if isFallbackClient && self.certificateVerification == .none {
+            throw fail(
+                "preSharedKeyOrCertificate requires certificate verification, but certificateVerification is none"
+            )
+        }
+
+        if settings.serverCallback != nil {
+            // Servers read the ClientHello with RawSpan.
+            guard #available(macOS 10.14.4, iOS 12.2, watchOS 5.2, tvOS 12.2, visionOS 1.0, *) else {
+                throw fail(
+                    "tls13PreSharedKeyServerCallback requires macOS 10.14.4, iOS 12.2, tvOS 12.2, or watchOS 5.2"
+                )
+            }
+
+            let hasCertificateChain = !self.certificateChain.isEmpty
+            let hasPrivateKey = self.privateKey != nil
+            if settings.policy.allowsCertificates {
+                // Without both, certificate handshakes would fail at runtime. An sslContextCallback may supply
+                // either or both.
+                if !(hasCertificateChain && hasPrivateKey) && self.sslContextCallback == nil {
+                    throw fail(
+                        "preSharedKeyOrCertificate requires a certificate chain and private key, or an "
+                            + "sslContextCallback"
+                    )
+                }
+            } else {
+                // A certificate would let the server complete certificate handshakes.
+                if hasCertificateChain || hasPrivateKey {
+                    throw fail("preSharedKeyOnly servers must not have a certificate chain or private key")
+                }
+                if self.certificateVerification != .none {
+                    throw fail(
+                        "preSharedKeyOnly servers cannot verify client certificates: they are never requested in "
+                            + "pre-shared key handshakes"
+                    )
+                }
+                if self.sslContextCallback != nil {
+                    throw fail("preSharedKeyOnly servers must not have an sslContextCallback")
+                }
+            }
+        }
+
+        return settings
     }
 }

@@ -71,6 +71,7 @@ SwiftNIO SSL        | Minimum Swift Version
 
 - <doc:quantum-secure-tls>
 - <doc:trust-roots-behavior>
+- <doc:tls13-pre-shared-keys>
 
 ### Channel Handlers
 
@@ -113,6 +114,14 @@ SwiftNIO SSL        | Minimum Swift Version
 - ``NIOPSKServerIdentityCallback``
 - ``PSKServerIdentityResponse``
 - ``PSKClientIdentityResponse``
+- ``NIOTLS13PreSharedKey``
+- ``NIOTLS13PreSharedKeyPolicy``
+- ``NIOTLS13PreSharedKeyClientContext``
+- ``NIOTLS13PreSharedKeyClientResponse``
+- ``NIOTLS13PreSharedKeyClientCallback``
+- ``NIOTLS13PreSharedKeyServerContext``
+- ``NIOTLS13PreSharedKeyServerResponse``
+- ``NIOTLS13PreSharedKeyServerCallback``
 - ``NIOSSLContext``
 
 ### Generic TLS Abstractions
