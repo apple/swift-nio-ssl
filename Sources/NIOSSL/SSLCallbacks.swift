@@ -71,107 +71,92 @@ public struct VerificationMetadata: Sendable, Hashable {
     }
 }
 
-/// A custom verification callback.
+/// A legacy custom verification callback invoked once per certificate in the peer's chain.
 ///
-/// This verification callback is usually called more than once per connection, as it is called once
-/// per certificate in the peer's complete certificate chain (including the root CA). The calls proceed
-/// from root to leaf, ending with the peer's leaf certificate. Each time it is invoked with 2 arguments:
+/// BoringSSL calls this callback for each certificate in the peer's chain from root to leaf,
+/// passing:
 ///
-/// 1. The result of the BoringSSL verification for this certificate
-/// 2. The ``NIOSSLCertificate`` for this level of the chain.
+/// 1. BoringSSL's verification result for the certificate.
+/// 2. The ``NIOSSLCertificate`` at that level of the chain.
 ///
-/// Please be cautious with calling out from this method. This method is always invoked on the event loop,
-/// so you must not block or wait. It is not possible to return an `EventLoopFuture` from this method, as it
-/// must not block or wait. Additionally, this method must take care to ensure that it does not cause any
-/// ChannelHandler to recursively call back into the ``NIOSSLHandler`` that triggered it, as making re-entrant
-/// calls into BoringSSL is not supported by SwiftNIO and leads to undefined behaviour.
+/// Because this callback runs synchronously on the event loop, you must not block, wait, or return
+/// an `EventLoopFuture`. Ensure it doesn't cause any `ChannelHandler` to call back into the
+/// ``NIOSSLHandler`` that triggered it --- reentrant calls into BoringSSL aren't supported and
+/// cause undefined behavior.
 ///
-/// In general, the only safe thing to do here is to either perform some cryptographic operations, to log,
-/// or to store the ``NIOSSLCertificate`` somewhere for later consumption. The easiest way to be sure that the
-/// ``NIOSSLCertificate`` is safe to consume is to wait for a user event that shows the handshake as completed,
-/// or for channelInactive.
+/// In general, restrict work inside this callback to cryptographic checks, logging, or storing the
+/// ``NIOSSLCertificate`` for later inspection after handshake completion or `channelInactive`.
 ///
-/// > Warning: This callback uses the old-style OpenSSL callback behaviour and is excessively complex to program with.
-///    Instead, prefer using the NIOSSLCustomVerificationCallback style which receives the entire trust chain at once,
-///    and also supports asynchronous certificate verification.
+/// > Warning: This callback uses legacy OpenSSL semantics and is complex to use safely. Prefer
+/// > ``NIOSSLCustomVerificationCallback``, which receives the full certificate chain at once and
+/// > supports asynchronous verification.
 public typealias NIOSSLVerificationCallback = (NIOSSLVerificationResult, NIOSSLCertificate) -> NIOSSLVerificationResult
 
-/// A custom verification callback that allows completely overriding the certificate verification logic of BoringSSL.
+/// A custom verification callback that overrides BoringSSL's certificate verification logic.
 ///
-/// This verification callback is called no more than once per connection attempt. It is invoked with two arguments:
+/// SwiftNIO SSL calls this callback at most once per connection attempt, passing:
 ///
-/// 1. The certificate chain presented by the peer, in the order the peer presented them (with the first certificate
-///     being the leaf certificate presented by the peer).
-/// 2. An `EventLoopPromise` that must be completed to signal the result of the verification.
+/// 1. The certificate chain presented by the peer, in the order presented (leaf certificate first).
+/// 2. An `EventLoopPromise` to complete with the verification result.
 ///
-/// Please be cautious with calling out from this method. This method is always invoked on the event loop,
-/// so you must not block or wait. However, you may perform asynchronous work by leaving the event loop context:
-/// when the verification is complete you must complete the provided `EventLoopPromise`.
+/// Because this callback runs on the event loop, you must not block or wait. You can perform
+/// asynchronous work off the event loop and complete the `EventLoopPromise` when verification
+/// finishes.
 ///
-/// This method must take care to ensure that it does not cause any `ChannelHandler` to recursively call back into
-/// the ``NIOSSLHandler`` that triggered it, as making re-entrant calls into BoringSSL is not supported by SwiftNIO and
-/// leads to undefined behaviour. It is acceptable to leave the event loop context and then call into the ``NIOSSLHandler``,
-/// as this will not be re-entrant.
+/// Ensure this callback doesn't cause any `ChannelHandler` to call back synchronously into the
+/// ``NIOSSLHandler`` that triggered it --- reentrant calls into BoringSSL aren't supported and
+/// cause undefined behavior. Calling into ``NIOSSLHandler`` after leaving the event loop context
+/// is safe.
 ///
-/// - Warning: Note that setting this callback will override _all_ verification logic that BoringSSL provides.
+/// > Warning: Setting this callback overrides _all_ certificate verification logic provided by
+/// > BoringSSL.
 public typealias NIOSSLCustomVerificationCallback = ([NIOSSLCertificate], EventLoopPromise<NIOSSLVerificationResult>) ->
     Void
 
-/// A custom verification callback that allows completely overriding the certificate verification logic of BoringSSL.
-/// The only difference between this callback and ``NIOSSLCustomVerificationCallback`` is that this callback allows
-/// the peer's validated certificate chain to be returned.
+/// A custom verification callback that overrides BoringSSL's verification logic and returns validated chain metadata.
 ///
-/// This verification callback is called no more than once per connection attempt. It is invoked with two arguments:
+/// Like ``NIOSSLCustomVerificationCallback``, SwiftNIO SSL calls this callback at most once per
+/// connection attempt, passing:
 ///
-/// 1. The certificate chain presented by the peer, in the order the peer presented them (with the first certificate
-///     being the leaf certificate presented by the peer).
-/// 2. An `EventLoopPromise` that must be completed to signal the result of the verification. The promise must be
-///    fulfilled with a ``NIOSSLVerificationResultWithMetadata`` value which contains the validated chain.
+/// 1. The certificate chain presented by the peer, in the order presented (leaf certificate first).
+/// 2. An `EventLoopPromise` to complete with a ``NIOSSLVerificationResultWithMetadata`` carrying
+///    the validated certificate chain.
 ///
-/// Please be cautious with calling out from this method. This method is always invoked on the event loop,
-/// so you must not block or wait. However, you may perform asynchronous work by leaving the event loop context:
-/// when the verification is complete you must complete the provided `EventLoopPromise`.
+/// Because this callback runs on the event loop, you must not block or wait. You can perform
+/// asynchronous work off the event loop and complete the `EventLoopPromise` when verification
+/// finishes. Ensure it doesn't cause synchronous reentrant calls into ``NIOSSLHandler``. Calling
+/// into ``NIOSSLHandler`` after leaving the event loop context is safe.
 ///
-/// This method must take care to ensure that it does not cause any `ChannelHandler` to recursively call back into
-/// the ``NIOSSLHandler`` that triggered it, as making re-entrant calls into BoringSSL is not supported by SwiftNIO and
-/// leads to undefined behaviour. It is acceptable to leave the event loop context and then call into the ``NIOSSLHandler``,
-/// as this will not be re-entrant.
-///
-/// - Warning: Setting this callback will override _all_ verification logic that BoringSSL provides. Therefore, a
-///   validated chain must be derived *within* this callback (potentially involving fetching additional intermediate
-///   certificates). The *validated* certificate chain returned in the promise result **must** be a verified path
-///   to a trusted root. Importantly, the certificates presented by the peer should not be assumed to be valid.
+/// > Warning: Setting this callback overrides _all_ certificate verification logic provided by
+/// > BoringSSL. Derive a validated chain *within* this callback (fetching any needed intermediate
+/// > certificates). The validated chain you return **must** form a verified path to a trusted root;
+/// > don't assume the peer's presented certificates are valid.
 public typealias NIOSSLCustomVerificationCallbackWithMetadata = (
     [NIOSSLCertificate],
     EventLoopPromise<NIOSSLVerificationResultWithMetadata>
 ) -> Void
 
-/// A custom verification callback that allows additional peer certificate verification logic after the logic of BoringSSL has completed successfully.
+/// A verification callback that runs after BoringSSL's certificate verification succeeds.
 ///
-/// It is invoked with two arguments:
-/// 1. The verified leaf certificate from the peer certificate chain
-/// 2. The channel to which the certificate belongs
+/// SwiftNIO SSL calls this callback with:
+/// 1. The verified leaf certificate from the peer's certificate chain.
+/// 2. The channel to which the certificate belongs.
 ///
-/// The handshake will only succeed if the returned promise completes successfully.
+/// The handshake succeeds only if the returned future succeeds.
 ///
-/// - warning: This API is not guaranteed to be stable and is likely to be changed without further notice, hence the underscore prefix.
+/// > Warning: This underscored API isn't stable and can change without notice.
 public typealias _NIOAdditionalPeerCertificateVerificationCallback = (NIOSSLCertificate, Channel) -> EventLoopFuture<
     Void
 >
 
-/// A callback that can be used to implement `SSLKEYLOGFILE` support.
+/// A callback for logging TLS session keys.
 ///
-/// Wireshark can decrypt packet captures that contain encrypted TLS connections if they have access to the
-/// session keys used to perform the encryption. These keys are normally stored in a file that has a specific
-/// file format. This callback is the low-level primitive that can be used to write such a file.
+/// Tools such as Wireshark can decrypt captured TLS traffic when given session keys in
+/// `SSLKEYLOGFILE` format. When set, SwiftNIO SSL calls this callback once per secret with a
+/// `ByteBuffer` containing the formatted line and trailing newline.
 ///
-/// When set, this callback will be invoked once per secret. The provided `ByteBuffer` will contain the bytes
-/// that need to be written into the file, including the newline character.
-///
-/// - warning: Please be aware that enabling support for `SSLKEYLOGFILE` through this callback will put the secrecy of
-///     your connections at risk. You should only do so when you are confident that it will not be possible to
-///     extract those secrets unnecessarily.
-///
+/// > Warning: Logging session keys compromises the secrecy of your TLS connections. Enable this
+/// > callback only when you control access to the logged secrets.
 public typealias NIOSSLKeyLogCallback = @Sendable (ByteBuffer) -> Void
 
 /// An object that provides helpers for working with a NIOSSLKeyLogCallback
@@ -198,20 +183,21 @@ extension KeyLogCallbackManager {
     }
 }
 
-/// PSK Server Context provided to the callback.
+/// Pre-shared key context passed to the server identity provider callback.
 public struct PSKServerContext: Sendable, Hashable {
-    /// Optional identity hint provided to the client by the server.
+    /// An optional identity hint provided to the client by the server.
     public let hint: String?
-    /// Identity provided by the client to the server.
+    /// The identity provided by the client to the server.
     public let clientIdentity: String
-    /// Maximum length of the returned PSK.
+    /// The maximum length of the returned pre-shared key.
     public let maxPSKLength: Int
 
-    /// Constructs a ``PSKServerContext``.
+    /// Creates a server pre-shared key context.
     ///
-    /// - parameter hint: Optional identity hint provided to the client.
-    /// - parameter clientIdentity: Client identity received from the client.
-    /// - parameter maxPSKLength: Maximum possible length of the Pre Shared Key.
+    /// - Parameters:
+    ///   - hint: An optional identity hint provided to the client.
+    ///   - clientIdentity: The identity received from the client.
+    ///   - maxPSKLength: The maximum length of the pre-shared key.
     public init(hint: String?, clientIdentity: String, maxPSKLength: Int) {
         self.hint = hint
         self.clientIdentity = clientIdentity
@@ -219,83 +205,85 @@ public struct PSKServerContext: Sendable, Hashable {
     }
 }
 
-/// PSK Client Context provided to the callback.
+/// Pre-shared key context passed to the client identity provider callback.
 public struct PSKClientContext: Sendable, Hashable {
-    /// Optional identity hint provided by the server to the client.
+    /// An optional identity hint provided by the server to the client.
     public let hint: String?
-    /// Maximum length of the returned PSK.
+    /// The maximum length of the returned pre-shared key.
     public let maxPSKLength: Int
 
-    /// Constructs a ``PSKClientContext``.
+    /// Creates a client pre-shared key context.
     ///
-    /// - parameter hint: Optional identity hint provided by the server.
-    /// - parameter maxPSKLength: Maximum possible length of the Pre Shared Key.
+    /// - Parameters:
+    ///   - hint: An optional identity hint provided by the server.
+    ///   - maxPSKLength: The maximum length of the pre-shared key.
     public init(hint: String?, maxPSKLength: Int) {
         self.hint = hint
         self.maxPSKLength = maxPSKLength
     }
 }
 
-/// PSK Server Identity response type used in the callback.
+/// A server pre-shared key identity response returned from the provider callback.
 public struct PSKServerIdentityResponse: Sendable {
-    /// The negotiated PSK.
+    /// The negotiated pre-shared key.
     public var key: NIOSSLSecureBytes
 
-    /// Constructs a ``PSKServerIdentityResponse``.
+    /// Creates a server pre-shared key identity response.
     ///
-    /// - parameter key: The negotiated PSK.
+    /// - Parameters:
+    ///   - key: The negotiated pre-shared key.
     public init(key: NIOSSLSecureBytes) {
         self.key = key
     }
 }
-/// PSK Client Identity response type used in the callback.
+
+/// A client pre-shared key identity response returned from the provider callback.
 public struct PSKClientIdentityResponse: Sendable {
-    /// The negotiated PSK.
+    /// The negotiated pre-shared key.
     public var key: NIOSSLSecureBytes
 
-    /// The identity of the PSK.
+    /// The identity associated with the pre-shared key.
     public var identity: String
 
-    /// Constructs a ``PSKClientIdentityResponse``.
+    /// Creates a client pre-shared key identity response.
     ///
-    /// - parameter key: The negotiated PSK.
-    /// - parameter identity: The identity of the PSK.
+    /// - Parameters:
+    ///   - key: The negotiated pre-shared key.
+    ///   - identity: The identity associated with the pre-shared key.
     public init(key: NIOSSLSecureBytes, identity: String) {
         self.key = key
         self.identity = identity
     }
 }
 
-/// A structure representing values from client extensions in the SSL/TLS handshake.
+/// Values extracted from client hello extensions during the TLS handshake.
 ///
-/// This struct contains values obtained from the client hello message extensions during the TLS handshake process and
-/// can be manipulated or introspected by the `NIOSSLContextCallback` to alter the TLS handshake behaviour dynamically
-/// based on these values.
+/// Inspect these values inside ``NIOSSLContextCallback`` to adjust TLS handshake behavior
+/// dynamically.
 public struct NIOSSLClientExtensionValues: Hashable, Sendable {
 
-    /// The hostname value from the Server Name Indication (SNI) extension.
+    /// The hostname from the Server Name Indication (SNI) extension, if present.
     ///
-    /// This value, if available, indicates the requested server hostname by the client.
-    /// In a context where a service is handling multiple hostnames (virtual hosts, for example),
-    /// this value could be used to decide which SSLContext to use for the handshake.
+    /// Use this value when serving multiple virtual hosts to select the matching certificate chain
+    /// and private key for the handshake.
     public var serverHostname: String?
 
-    /// Initializes a new `NIOSSLClientExtensionValues` struct.
+    /// Creates a client extension values container.
     ///
-    /// - parameter serverHostname: The hostname value from the SNI extension.
+    /// - Parameters:
+    ///   - serverHostname: The hostname value from the SNI extension.
     public init(serverHostname: String?) {
         self.serverHostname = serverHostname
     }
 }
 
-/// A structure representing changes to the SSL/TLS configuration that can be applied
-/// after the client hello message extensions have been processed.
+/// Changes to the TLS configuration applied after processing client hello extensions.
 public struct NIOSSLContextConfigurationOverride: Sendable {
 
-    /// The new certificate chain to use for the handshake.
+    /// The replacement certificate chain to use for the handshake.
     public var certificateChain: [NIOSSLCertificateSource]?
 
-    /// The new private key to use for the handshake.
+    /// The replacement private key to use for the handshake.
     public var privateKey: NIOSSLPrivateKeySource?
 
     public init() {}
@@ -303,18 +291,17 @@ public struct NIOSSLContextConfigurationOverride: Sendable {
 
 extension NIOSSLContextConfigurationOverride {
 
-    /// Return inside `NIOSSLContextCallback` when there are no changes to be made
+    /// An empty override indicating no configuration changes.
+    ///
+    /// Return this value from ``NIOSSLContextCallback`` when the default context needs no changes.
     public static let noChanges = Self()
 }
 
-/// A callback that can used to support multiple or dynamic TLS hosts.
+/// A callback that supplies dynamic TLS configuration overrides per handshake.
 ///
-/// When set, this callback will be invoked once per TLS hello. The provided `NIOSSLClientExtensionValues` will contain the
-/// host name indicated in the TLS client hello.
-///
-/// Within this callback, the user can create and return a new `NIOSSLContextConfigurationOverride` for the given host,
-/// and the delta will be applied to the current handshake configuration.
-///
+/// When set, SwiftNIO SSL calls this callback once per TLS client hello with a
+/// ``NIOSSLClientExtensionValues`` containing the requested hostname. Complete the promise with a
+/// ``NIOSSLContextConfigurationOverride`` to apply changes to the handshake configuration.
 public typealias NIOSSLContextCallback =
     @Sendable (
         NIOSSLClientExtensionValues, EventLoopPromise<NIOSSLContextConfigurationOverride>
@@ -405,33 +392,31 @@ extension CustomContextManager {
     }
 }
 
-/// The callback used for providing a PSK on the client side.
+/// A callback that provides a pre-shared key on the client side from a hint string.
 ///
-/// The callback is invoked on the event loop with the PSK hint. This callback must complete synchronously: it cannot return a future.
-/// Additionally, as it is invoked on the NIO event loop, it is not possible for this to perform any I/O. As a result, lookups must be quick.
+/// SwiftNIO SSL calls this callback synchronously on the event loop with the PSK hint. Because it
+/// can't return a future or perform I/O on the event loop, keep lookups fast.
 public typealias NIOPSKClientIdentityCallback = @Sendable (String) throws -> PSKClientIdentityResponse
 
-/// The callback used for providing a PSK on the client side.
+/// A callback that provides a pre-shared key on the client side from a client context.
 ///
-/// The callback is invoked on the event loop with a PSK context.
-/// The context include the optional hint provided by the server.
-/// This callback must complete synchronously: it cannot return a future.
-/// Additionally, as it is invoked on the NIO event loop, it is not possible for this to perform any I/O. As a result, lookups must be quick.
+/// SwiftNIO SSL calls this callback synchronously on the event loop with a ``PSKClientContext``
+/// that includes the optional server hint. Because it can't return a future or perform I/O on the
+/// event loop, keep lookups fast.
 public typealias NIOPSKClientIdentityProvider = @Sendable (PSKClientContext) throws -> PSKClientIdentityResponse
 
-/// The callback used for providing a PSK on the server side.
+/// A callback that provides a pre-shared key on the server side from a hint and client identity.
 ///
-/// The callback is invoked on the event loop with the PSK hint provided by the server, and the PSK identity provided by the client.
-/// This callback must complete synchronously: it cannot return a future. Additionally, as it is invoked on the NIO event loop, it is
-/// not possible for this to perform any I/O. As a result, lookups must be quick.
+/// SwiftNIO SSL calls this callback synchronously on the event loop with the server's PSK hint and
+/// the client's PSK identity. Because it can't return a future or perform I/O on the event loop,
+/// keep lookups fast.
 public typealias NIOPSKServerIdentityCallback = @Sendable (String, String) throws -> PSKServerIdentityResponse
 
-/// The callback used for providing a PSK on the server side.
+/// A callback that provides a pre-shared key on the server side from a server context.
 ///
-/// The callback is invoked on the event loop with a PSK context provided by the server and the client, and the PSK identity provided by the client
-/// The context includes the optional hint.
-/// This callback must complete synchronously: it cannot return a future. Additionally, as it is invoked on the NIO event loop, it is
-/// not possible for this to perform any I/O. As a result, lookups must be quick.
+/// SwiftNIO SSL calls this callback synchronously on the event loop with a ``PSKServerContext``
+/// containing the optional hint and the client's PSK identity. Because it can't return a future or
+/// perform I/O on the event loop, keep lookups fast.
 public typealias NIOPSKServerIdentityProvider = @Sendable (PSKServerContext) throws -> PSKServerIdentityResponse
 
 /// Allow internally to maintain the compatibility with the deprecated callback
@@ -608,8 +593,7 @@ extension NIOSSLVerificationResultWithMetadata: CustomVerifyManager.PendingResul
     }
 }
 
-/// Represents a *validated* certificate chain, an array of certificates forming a verified and ordered trust path,
-/// starting from the peer's certificate to a trusted root certificate.
+/// A verified and ordered certificate chain from the peer's leaf certificate to a trusted root.
 public struct ValidatedCertificateChain: Sendable, Collection, RandomAccessCollection, Hashable {
     let validatedChain: [NIOSSLCertificate]
 
@@ -627,14 +611,14 @@ public struct ValidatedCertificateChain: Sendable, Collection, RandomAccessColle
         self.validatedChain.index(after: i)
     }
 
-    /// Creates a `ValidatedCertificateChain` instance from an array of certificates forming a *verified* chain of trust.
+    /// Creates a validated certificate chain from an array of certificates forming a verified trust path.
     ///
-    /// - Parameter validatedChain: An array of `NIOSSLCertificate` objects, representing the verified and ordered trust
-    ///   path, starting from the peer's certificate (first element) to a trusted root certificate (last element), with
-    ///   intermediate certificates ordered in between.
+    /// - Parameter validatedChain: An array of ``NIOSSLCertificate`` values forming the verified,
+    ///   ordered trust path from the peer's leaf certificate (first) through intermediates to a
+    ///   trusted root certificate (last).
     ///
-    /// - Important: Do not blindly pass in the array of certificates presented by the peer; the array *must* represent
-    ///   a fully validated and trusted chain.
+    /// > Important: Don't pass the unverified certificates presented by the peer directly; the
+    /// > array *must* represent a fully validated and trusted chain.
     ///
     /// - Precondition: `validatedChain` must contain at least one certificate.
     public init(_ validatedChain: [NIOSSLCertificate]) {
@@ -642,7 +626,7 @@ public struct ValidatedCertificateChain: Sendable, Collection, RandomAccessColle
         self.validatedChain = validatedChain
     }
 
-    /// Returns the first element of the chain: the leaf certificate.
+    /// The first certificate in the chain (the leaf certificate).
     public var leaf: NIOSSLCertificate {
         // We can safely force unwrap: the initializer enforces at least one element in `validatedChain`
         self.validatedChain.first!

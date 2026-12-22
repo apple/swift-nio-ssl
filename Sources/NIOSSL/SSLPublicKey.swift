@@ -14,12 +14,10 @@
 
 @_implementationOnly import CNIOBoringSSL
 
-/// A ``NIOSSLPublicKey`` is an abstract handle to a public key owned by BoringSSL.
+/// An abstract handle to a public key owned by BoringSSL.
 ///
-/// This object is of minimal utility, as it cannot be used for very many operations
-/// in ``NIOSSL``. Its primary purpose is to allow extracting public keys from
-/// ``NIOSSLCertificate`` objects to be serialized, so that they can be passed to
-/// general-purpose cryptography libraries.
+/// ``NIOSSLPublicKey`` supports extracting public keys from ``NIOSSLCertificate`` instances and
+/// serializing them with ``toSPKIBytes()`` for use with general-purpose cryptography libraries.
 public final class NIOSSLPublicKey {
     private let ref: OpaquePointer  // <EVP_PKEY>
 
@@ -187,13 +185,13 @@ extension NIOSSLPublicKey {
 }
 
 extension NIOSSLPublicKey {
-    /// Extracts the bytes of this public key in the SubjectPublicKeyInfo format.
+    /// Extracts the bytes of this public key in SubjectPublicKeyInfo format.
     ///
-    /// The SubjectPublicKeyInfo format is defined in RFC 5280. In addition to the raw key bytes, it also
-    /// provides an identifier of the algorithm, ensuring that the key can be unambiguously decoded.
+    /// Defined in RFC 5280, SubjectPublicKeyInfo includes both the raw key bytes and an algorithm
+    /// identifier so the key can be decoded unambiguously.
     ///
-    /// - returns: The DER-encoded SubjectPublicKeyInfo bytes for this public key.
-    /// - throws: If an error occurred while serializing the key.
+    /// - Returns: The DER-encoded SubjectPublicKeyInfo bytes for this public key.
+    /// - Throws: An error if serializing the key fails.
     public func toSPKIBytes() throws -> [UInt8] {
         guard let bio = BIO_new(BIO_s_mem()) else {
             fatalError("Failed to malloc for a BIO handler")

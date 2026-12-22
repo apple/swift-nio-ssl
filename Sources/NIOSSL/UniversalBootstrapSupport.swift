@@ -34,22 +34,27 @@ enum CustomCallback: Sendable {
     }
 }
 
-/// A TLS provider to bootstrap TLS-enabled connections with `NIOClientTCPBootstrap`.
+/// A TLS provider that bootstraps TLS connections with a client TCP bootstrap.
+///
+/// Pass an instance of ``NIOSSLClientTLSProvider`` to `NIOClientTCPBootstrap` to configure TLS
+/// using a ``NIOSSLContext``.
 ///
 /// Example:
 ///
-///     // TLS setup.
-///     let configuration = TLSConfiguration.makeClientConfiguration()
-///     let sslContext = try NIOSSLContext(configuration: configuration)
+/// ```swift
+/// // TLS setup.
+/// let configuration = TLSConfiguration.makeClientConfiguration()
+/// let sslContext = try NIOSSLContext(configuration: configuration)
 ///
-///     // Creating the "universal bootstrap" with the `NIOSSLClientTLSProvider`.
-///     let tlsProvider = NIOSSLClientTLSProvider<ClientBootstrap>(context: sslContext, serverHostname: "example.com")
-///     let bootstrap = NIOClientTCPBootstrap(ClientBootstrap(group: group), tls: tlsProvider)
+/// // Create the universal bootstrap with `NIOSSLClientTLSProvider`.
+/// let tlsProvider = NIOSSLClientTLSProvider<ClientBootstrap>(context: sslContext, serverHostname: "example.com")
+/// let bootstrap = NIOClientTCPBootstrap(ClientBootstrap(group: group), tls: tlsProvider)
 ///
-///     // Bootstrapping a connection using the "universal bootstrapping mechanism"
-///     let connection = bootstrap.enableTLS()
-///                          .connect(to: "example.com")
-///                          .wait()
+/// // Bootstrap a connection using the universal bootstrap.
+/// let connection = bootstrap.enableTLS()
+///                      .connect(to: "example.com")
+///                      .wait()
+/// ```
 public struct NIOSSLClientTLSProvider<Bootstrap: NIOClientTCPBootstrapProtocol>: NIOClientTLSProvider {
     public typealias Bootstrap = Bootstrap
 
@@ -76,16 +81,17 @@ public struct NIOSSLClientTLSProvider<Bootstrap: NIOClientTCPBootstrapProtocol>:
         self.additionalPeerCertificateVerificationCallback = additionalPeerCertificateVerificationCallback
     }
 
-    /// Construct the TLS provider with the necessary configuration.
+    /// Creates a TLS provider with an optional custom certificate verification callback.
     ///
-    /// - parameters:
-    ///     - context: The ``NIOSSLContext`` to use with the connection.
-    ///     - serverHostname: The hostname of the server we're trying to connect to, if known. This will be used in the SNI extension,
-    ///         and used to validate the server certificate.
-    ///     - customVerificationCallback: A callback to use that will override NIOSSL's normal verification logic. See ``NIOSSLCustomVerificationCallback`` for complete documentation.
-    ///
-    ///         If set, this callback is provided the certificates presented by the peer. NIOSSL will not have pre-processed them. The callback will not be used if the
-    ///         ``TLSConfiguration`` that was used to construct the ``NIOSSLContext`` has ``TLSConfiguration/certificateVerification`` set to ``CertificateVerification/none``.
+    /// - Parameters:
+    ///   - context: The ``NIOSSLContext`` to use with the connection.
+    ///   - serverHostname: The hostname of the server to connect to, if known. Used in the SNI
+    ///     extension and to validate the server certificate.
+    ///   - customVerificationCallback: A callback that overrides NIOSSL's default verification
+    ///     logic. See ``NIOSSLCustomVerificationCallback`` for details. NIOSSL passes the peer's
+    ///     raw, unprocessed certificates to this callback. NIOSSL doesn't call this callback if the
+    ///     ``TLSConfiguration`` used to create `context` sets
+    ///     ``TLSConfiguration/certificateVerification`` to ``CertificateVerification/none``.
     @preconcurrency
     public init(
         context: NIOSSLContext,
@@ -102,23 +108,22 @@ public struct NIOSSLClientTLSProvider<Bootstrap: NIOClientTCPBootstrapProtocol>:
         )
     }
 
-    /// Construct the TLS provider with the necessary configuration.
+    /// Creates a TLS provider with a custom verification callback that returns validated chain metadata.
     ///
-    /// - parameters:
-    ///     - context: The ``NIOSSLContext`` to use with the connection.
-    ///     - serverHostname: The hostname of the server we're trying to connect to, if known. This will be used in the SNI extension,
-    ///         and used to validate the server certificate.
-    ///     - customVerificationCallbackWithMetadata: A callback to use that will override NIOSSL's normal verification
-    ///         logic. If validation is successful, the peer's validated certificate chain can be returned, and later
-    ///         accessed via ``NIOSSLHandler/peerValidatedCertificateChain``. The callback will not be used if the
-    ///         ``TLSConfiguration`` that was used to construct the ``NIOSSLContext`` has
-    ///         ``TLSConfiguration/certificateVerification`` set to ``CertificateVerification/none``.
+    /// - Parameters:
+    ///   - context: The ``NIOSSLContext`` to use with the connection.
+    ///   - serverHostname: The hostname of the server to connect to, if known. Used in the SNI
+    ///     extension and to validate the server certificate.
+    ///   - customVerificationCallbackWithMetadata: A callback that overrides NIOSSL's default
+    ///     verification logic. When validation succeeds, return the peer's validated certificate
+    ///     chain so callers can access it through ``NIOSSLHandler/peerValidatedCertificateChain``.
+    ///     NIOSSL doesn't call this callback if the ``TLSConfiguration`` used to create `context`
+    ///     sets ``TLSConfiguration/certificateVerification`` to ``CertificateVerification/none``.
     ///
-    ///       - This callback is provided the certificates presented by the peer. NIOSSL will not have pre-processed
-    ///       them. Therefore, a validated chain must be derived *within* this callback (potentially involving fetching
-    ///       additional intermediate certificates). The *validated* certificate chain returned in the promise result
-    ///       **must** be a verified path to a trusted root. Importantly, the certificates presented by the peer should
-    ///       not be assumed to be valid.
+    ///     NIOSSL passes the peer's raw, unprocessed certificates to this callback, so derive a
+    ///     validated chain *within* the callback (fetching any needed intermediate certificates).
+    ///     The validated chain you return **must** form a verified path to a trusted root; don't
+    ///     assume the peer's presented certificates are valid.
     public init(
         context: NIOSSLContext,
         serverHostname: String?,
@@ -135,8 +140,9 @@ public struct NIOSSLClientTLSProvider<Bootstrap: NIOClientTCPBootstrapProtocol>:
         )
     }
 
-    /// Enable TLS on the bootstrap. This is not a function you will typically call as a user, it is called by
-    /// `NIOClientTCPBootstrap`.
+    /// Enables TLS on the specified bootstrap.
+    ///
+    /// You don't typically call this method directly; `NIOClientTCPBootstrap` calls it.
     public func enableTLS(_ bootstrap: Bootstrap) -> Bootstrap {
         // NIOSSLClientHandler.init only throws because of `malloc` error, invalid SNI hostnames, and contexts with
         // server-side TLS 1.3 pre-shared key settings. We want to crash on malloc error, and we pre-checked the

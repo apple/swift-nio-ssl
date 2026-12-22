@@ -1,20 +1,20 @@
 # SwiftNIO SSL
 
-SwiftNIO SSL is a Swift package that contains an implementation of TLS based on BoringSSL. This package allows users of [SwiftNIO](https://github.com/apple/swift-nio) to write protocol clients and servers that use TLS to secure data in flight.
+Secure [SwiftNIO](https://github.com/apple/swift-nio) connections with TLS using BoringSSL.
 
-The name is inspired primarily by the names of the library this package uses (BoringSSL), and not because we don't know the name of the protocol. We know the protocol is TLS!
+SwiftNIO SSL is a Swift package that implements TLS on top of BoringSSL. Use it with SwiftNIO to build protocol clients and servers that secure data in flight with TLS.
 
-To get started, check out the [API docs](https://swiftpackageindex.com/apple/swift-nio-ssl/main/documentation/niossl).
+The package name comes from BoringSSL, the underlying library it wraps, rather than the older SSL protocol name.
+
+To get started, see the [API documentation](https://swiftpackageindex.com/apple/swift-nio-ssl/main/documentation/niossl).
 
 ## Using SwiftNIO SSL
 
-SwiftNIO SSL provides two `ChannelHandler`s to use to secure a data stream: the `NIOSSLClientHandler` and the `NIOSSLServerHandler`. Each of these can be added to a `Channel` to secure the communications on that channel.
+SwiftNIO SSL provides two `ChannelHandler` types for securing a data stream: `NIOSSLClientHandler` and `NIOSSLServerHandler`. Add either handler to a `Channel` pipeline to secure communication on that channel.
 
-Additionally, we provide a number of low-level primitives for configuring your TLS connections. These will be shown below.
+SwiftNIO SSL also provides low-level primitives for configuring TLS connections.
 
-To secure a server connection, you will need a X.509 certificate chain in a file (either PEM or DER, but PEM is far easier), and the associated private key for the leaf certificate. These objects can then be wrapped up in a `TLSConfiguration` object that is used to initialize the `ChannelHandler`.
-
-For example:
+To secure a server connection, supply an X.509 certificate chain (in PEM or DER format; PEM is simpler to work with) and the private key for the leaf certificate. Wrap them in a `TLSConfiguration` to create a `NIOSSLContext` and initialize the handler:
 
 ```swift
 let configuration = TLSConfiguration.makeServerConfiguration(
@@ -25,7 +25,7 @@ let sslContext = try NIOSSLContext(configuration: configuration)
 
 let server = ServerBootstrap(group: group)
     .childChannelInitializer { channel in
-        // important: The handler must be initialized _inside_ the `childChannelInitializer`
+        // Important: Initialize the handler inside `childChannelInitializer`.
         let handler = NIOSSLServerHandler(context: sslContext)
 
         [...]
@@ -34,7 +34,7 @@ let server = ServerBootstrap(group: group)
     }
 ```
 
-For clients, it is a bit simpler as there is no need to have a certificate chain or private key (though clients *may* have these things). Setup for clients may be done like this:
+Client setup is simpler because you don't need a certificate chain or private key (though clients can provide them):
 
 ```swift
 let configuration = TLSConfiguration.makeClientConfiguration()
@@ -42,7 +42,7 @@ let sslContext = try NIOSSLContext(configuration: configuration)
 
 let client = ClientBootstrap(group: group)
     .channelInitializer { channel in
-        // important: The handler must be initialized _inside_ the `channelInitializer`
+        // Important: Initialize the handler inside `channelInitializer`.
         let handler = try NIOSSLClientHandler(context: sslContext)
 
         [...]
@@ -51,9 +51,9 @@ let client = ClientBootstrap(group: group)
     }
 ```
 
-The most recent versions of SwiftNIO SSL support Swift 6.2 and newer. The minimum Swift version supported by SwiftNIO SSL releases are detailed below:
+Recent versions of SwiftNIO SSL support Swift 6.2 and newer. The following table lists the minimum Swift version for each release:
 
-SwiftNIO SSL        | Minimum Swift Version
+SwiftNIO SSL        | Minimum Swift version
 --------------------|----------------------
 `2.0.0 ..< 2.14.0`  | 5.0
 `2.14.0 ..< 2.19.0` | 5.2

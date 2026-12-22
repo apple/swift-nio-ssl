@@ -49,7 +49,7 @@
 - ``tls13PreSharedKeyServerCallback``
 - ``tls13PreSharedKeyPolicy``
 
-### Comparing and Hashing TLS configurations
+### Comparing and hashing TLS configurations
 
 - ``bestEffortEquals(_:)``
 - ``bestEffortHash(into:)``

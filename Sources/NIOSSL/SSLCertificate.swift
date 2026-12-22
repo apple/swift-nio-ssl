@@ -34,15 +34,11 @@ import struct Darwin.time_t
 import struct Glibc.time_t
 #endif
 
-/// A reference to a BoringSSL Certificate object (`X509 *`).
+/// A reference to a BoringSSL X.509 certificate.
 ///
-/// This thin wrapper class allows us to use ARC to automatically manage
-/// the memory associated with this TLS certificate. That ensures that BoringSSL
-/// will not free the underlying buffer until we are done with the certificate.
-///
-/// This class also provides several convenience constructors that allow users
-/// to obtain an in-memory representation of a TLS certificate from a buffer of
-/// bytes or from a file path.
+/// Wraps a BoringSSL `X509 *` with automatic reference counting so BoringSSL doesn't free the
+/// underlying certificate while Swift still references it. Convenience initializers load
+/// certificates from byte buffers or file paths.
 public final class NIOSSLCertificate {
     @usableFromInline
     internal let _ref: OpaquePointer  //<X509>
@@ -69,17 +65,14 @@ public final class NIOSSLCertificate {
         self._ref = ref
     }
 
-    /// Create a ``NIOSSLCertificate`` from a file at a given path in either PEM or
-    /// DER format.
+    /// Creates a certificate from a PEM or DER file at the specified path.
     ///
-    /// Note that this method will only ever load the first certificate from a given file.
+    /// Loads only the first certificate in the file. To load all certificates from a PEM file, use
+    /// ``fromPEMFile(_:)``; to load a certificate from a DER file, use ``fromDERFile(_:)``.
     ///
-    /// If you want to load certificates from a PEM file use ``fromPEMFile(_:)``. To load
-    /// a certificate from a DER file use ``fromDERFile(_:)``.
-    ///
-    /// - parameters:
-    ///     - file: The path to the file to load the certificate from.
-    ///     - format: The format to use to parse the file.
+    /// - Parameters:
+    ///   - file: The path to the file containing the certificate.
+    ///   - format: The format to use when parsing the file.
     @available(
         *,
         deprecated,
@@ -121,21 +114,19 @@ public final class NIOSSLCertificate {
         self.init(withOwnedReference: x509!)
     }
 
-    /// Create a ``NIOSSLCertificate`` from a buffer of bytes in either PEM or
-    /// DER format.
+    /// Creates a certificate from a buffer of signed bytes in PEM or DER format.
     ///
-    /// - SeeAlso: `NIOSSLCertificate.init(bytes:format:)`
+    /// - SeeAlso: ``NIOSSLCertificate/init(bytes:format:)``
     @available(*, deprecated, renamed: "NIOSSLCertificate.init(bytes:format:)")
     public convenience init(buffer: [Int8], format: NIOSSLSerializationFormats) throws {
         try self.init(bytes: buffer.map(UInt8.init), format: format)
     }
 
-    /// Create a ``NIOSSLCertificate`` from a buffer of bytes in either PEM or
-    /// DER format.
+    /// Creates a certificate from a buffer of bytes in PEM or DER format.
     ///
-    /// - parameters:
-    ///     - bytes: The raw bytes containing the certificate.
-    ///     - format: The format to use to parse the file.
+    /// - Parameters:
+    ///   - bytes: The raw bytes containing the certificate.
+    ///   - format: The format to use when parsing the buffer.
     public convenience init(bytes: [UInt8], format: NIOSSLSerializationFormats) throws {
         let ref = bytes.withUnsafeBytes { (ptr) -> OpaquePointer? in
             let bio = BIO_new_mem_buf(ptr.baseAddress, ptr.count)!
@@ -188,38 +179,33 @@ public final class NIOSSLCertificate {
         self.init(withOwnedReference: ref!)
     }
 
-    /// Create a NIOSSLCertificate wrapping a pointer into BoringSSL.
+    /// Creates a certificate wrapping an owned BoringSSL `X509` pointer.
     ///
-    /// This is a function that should be avoided as much as possible because it plays poorly with
-    /// BoringSSL's reference-counted memory. This function does not increment the reference count for the `X509`
-    /// object here, nor does it duplicate it: it just takes ownership of the copy here. This object
-    /// **will** deallocate the underlying `X509` object when deinited, and so if you need to keep that
-    /// `X509` object alive you should call `X509_dup` before passing the pointer here.
-    ///
-    /// In general, however, this function should be avoided in favour of one of the convenience
-    /// initializers, which ensure that the lifetime of the `X509` object is better-managed.
+    /// Avoid this method when possible because it takes ownership without incrementing BoringSSL's
+    /// reference count or duplicating the `X509` object, and frees it on deinitialization. Call
+    /// `X509_dup` first if you need the original pointer to stay alive. Prefer the convenience
+    /// initializers instead.
     static func fromUnsafePointer(takingOwnership pointer: OpaquePointer) -> NIOSSLCertificate {
         NIOSSLCertificate(withOwnedReference: pointer)
     }
 
-    /// Get a collection of the alternative names in the certificate.
+    /// Returns a collection of the subject alternative names in this certificate.
     public func _subjectAlternativeNames() -> _SubjectAlternativeNames {
         let sanExtension = X509_get_ext_d2i(self.ref, NID_subject_alt_name, nil, nil)
         return _SubjectAlternativeNames(nameStack: sanExtension.map(OpaquePointer.init))
     }
 
-    /// Extracts the SHA1 hash of the subject name before it has been truncated.
+    /// Extracts the SHA-1 hash of the subject name before truncation.
     ///
-    /// - returns: Numeric hash of the subject name.
+    /// - Returns: The numeric hash of the subject name.
     internal func getSubjectNameHash() -> UInt32 {
         X509_subject_name_hash(self.ref)
     }
 
-    /// Returns the commonName field in the Subject of this certificate.
+    /// Returns the most significant `commonName` field in this certificate's subject.
     ///
-    /// It is technically possible to have multiple common names in a certificate. As the primary
-    /// purpose of this field in SwiftNIO is to validate TLS certificates, we only ever return
-    /// the *most significant* (i.e. last) instance of commonName in the subject.
+    /// Because a certificate can contain multiple common names, this method returns the most
+    /// significant (that is, last) `commonName` entry in the subject.
     internal func commonName() -> [UInt8]? {
         // No subject name is unexpected, but it gives us an easy time of handling this at least.
         guard let subjectName = X509_get_subject_name(self.ref) else {
@@ -278,10 +264,10 @@ extension NIOSSLCertificate: @unchecked Sendable {}
 // enable users of swift-nio-ssl to use other cryptography libraries it will be helpful to provide
 // the ability to obtain the bytes that correspond to certificates and keys.
 extension NIOSSLCertificate {
-    /// Obtain the public key for this ``NIOSSLCertificate``.
+    /// Extracts the public key from this certificate.
     ///
-    /// - returns: This certificate's ``NIOSSLPublicKey``.
-    /// - throws: If an error is encountered extracting the key.
+    /// - Returns: This certificate's ``NIOSSLPublicKey``.
+    /// - Throws: An error if extracting the key fails.
     public func extractPublicKey() throws -> NIOSSLPublicKey {
         guard let key = X509_get_pubkey(self.ref) else {
             fatalError("Failed to extract a public key reference")
@@ -290,28 +276,28 @@ extension NIOSSLCertificate {
         return NIOSSLPublicKey.fromInternalPointer(takingOwnership: key)
     }
 
-    /// Extracts the bytes of this certificate in DER format.
+    /// Extracts the DER-encoded bytes of this certificate.
     ///
-    /// - returns: The DER-encoded bytes for this certificate.
-    /// - throws: If an error occurred while serializing the certificate.
+    /// - Returns: The DER-encoded bytes for this certificate.
+    /// - Throws: An error if serializing the certificate fails.
     public func toDERBytes() throws -> [UInt8] {
         try self.withUnsafeDERCertificateBuffer { Array($0) }
     }
 
-    /// Create an array of ``NIOSSLCertificate``s from a buffer of bytes in PEM format.
+    /// Creates an array of certificates from a buffer of signed bytes in PEM format.
     ///
     /// - Parameter buffer: The PEM buffer to read certificates from.
-    /// - Throws: If an error is encountered while reading certificates.
-    /// - SeeAlso: `NIOSSLCertificate.fromPEMBytes(_:)`
+    /// - Throws: An error if reading certificates fails.
+    /// - SeeAlso: ``NIOSSLCertificate/fromPEMBytes(_:)``
     @available(*, deprecated, renamed: "NIOSSLCertificate.fromPEMBytes(_:)")
     public class func fromPEMBuffer(_ buffer: [Int8]) throws -> [NIOSSLCertificate] {
         try fromPEMBytes(buffer.map(UInt8.init))
     }
 
-    /// Create an array of ``NIOSSLCertificate``s from a buffer of bytes in PEM format.
+    /// Creates an array of certificates from a buffer of bytes in PEM format.
     ///
     /// - Parameter bytes: The PEM buffer to read certificates from.
-    /// - Throws: If an error is encountered while reading certificates.
+    /// - Throws: An error if reading certificates fails.
     public class func fromPEMBytes(_ bytes: [UInt8]) throws -> [NIOSSLCertificate] {
         ERR_clear_error()
         defer {
@@ -328,10 +314,10 @@ extension NIOSSLCertificate {
         }
     }
 
-    /// Create an array of ``NIOSSLCertificate``s from a file at a given path in PEM format.
+    /// Creates an array of certificates from a PEM file at the specified path.
     ///
-    /// - Parameter path: The PEM file to read certificates from.
-    /// - Throws: If an error is encountered while reading certificates.
+    /// - Parameter path: The PEM file path to read certificates from.
+    /// - Throws: An error if reading certificates fails.
     public class func fromPEMFile(_ path: String) throws -> [NIOSSLCertificate] {
         ERR_clear_error()
         defer {
@@ -352,26 +338,22 @@ extension NIOSSLCertificate {
         return try readCertificatesFromBIO(bio)
     }
 
-    /// Create a ``NIOSSLCertificate`` from a DER file at a given path.
+    /// Creates a certificate from a DER file at the specified path.
     ///
-    /// - parameters:
-    ///     - path: The path to the file to load the certificate from.
+    /// - Parameters:
+    ///   - path: The path to the DER file containing the certificate.
     public static func fromDERFile(_ path: String) throws -> NIOSSLCertificate {
         try NIOSSLCertificate(_file: path, format: .der)
     }
 
-    /// Returns the timestamp before which this certificate is not valid.
-    ///
-    /// The value is in seconds since the UNIX epoch.
+    /// The timestamp before which this certificate isn't valid, in seconds since the UNIX epoch.
     public var notValidBefore: time_t {
         // This ref is owned by self.
         let notBefore = X509_get0_notBefore(self.ref)!
         return notBefore.timeSinceEpoch
     }
 
-    /// Returns the timestamp after which this certificate is not valid.
-    ///
-    /// The value is in seconds since the UNIX epoch.
+    /// The timestamp after which this certificate isn't valid, in seconds since the UNIX epoch.
     public var notValidAfter: time_t {
         // This ref is owned by self.
         let notAfter = X509_get0_notAfter(self.ref)!

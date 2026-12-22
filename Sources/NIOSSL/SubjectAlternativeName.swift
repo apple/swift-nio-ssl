@@ -28,7 +28,7 @@ import Android
 #error("unsupported os")
 #endif
 
-/// Collection of all Subject Alternative Names from a `NIOSSLCertificate`
+/// A collection of all subject alternative names from a certificate.
 public struct _SubjectAlternativeNames {
 
     @usableFromInline
@@ -207,8 +207,8 @@ extension _SubjectAlternativeName.IPAddress: CustomStringConvertible {
     private static let ipv6AddressLength = 46
 
     /// A string representation of the IP address.
-    /// E.g. IPv4: `192.168.0.1`
-    /// E.g. IPv6: `2001:db8::1`
+    ///
+    /// For example, `192.168.0.1` for IPv4 or `2001:db8::1` for IPv6.
     public var description: String {
         switch self {
         case .ipv4(let addr):

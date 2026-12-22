@@ -325,16 +325,17 @@ private func sslContextCallback(ssl: OpaquePointer?, arg: UnsafeMutableRawPointe
     }
 }
 
-/// A wrapper class that encapsulates BoringSSL's `SSL_CTX *` object.
+/// A thread-safe wrapper around BoringSSL's SSL context.
 ///
-/// This object is thread-safe and can be shared across TLS connections in your application. Even if the connections
-/// are associated with `Channel`s from different `EventLoop`s.
+/// Encapsulates BoringSSL's `SSL_CTX *` and can be shared across TLS connections in your app, even
+/// when those connections run across different `Channel` and `EventLoop` instances.
 ///
-/// > Note: Creating a ``NIOSSLContext`` is a very expensive operation because BoringSSL will usually need to load and
-///         parse large number of certificates from the system trust store. Therefore, creating a
-///         ``NIOSSLContext`` will likely allocate many thousand times and will also _perform blocking disk I/O_.
+/// Creating a ``NIOSSLContext`` is expensive because BoringSSL usually loads and parses many
+/// certificates from the system trust store, performing thousands of allocations and blocking disk
+/// I/O.
 ///
-/// > Warning: Avoid creating ``NIOSSLContext``s on any `EventLoop` because it does _blocking disk I/O_.
+/// > Important: Avoid creating ``NIOSSLContext`` instances on any `EventLoop` because
+/// > initialization performs blocking disk I/O.
 public final class NIOSSLContext {
     fileprivate let sslContext: OpaquePointer
     private let callbackManager: CallbackManagerProtocol?
@@ -563,34 +564,32 @@ public final class NIOSSLContext {
         CNIOBoringSSLShims_SSL_CTX_set_app_data(context, ptrToSelf)
     }
 
-    /// Initialize a context that will create multiple connections, all with the same
-    /// configuration.
+    /// Creates an SSL context from the specified TLS configuration.
     ///
-    /// - Note: Creating a ``NIOSSLContext`` is a very expensive operation because BoringSSL will usually need to load and
-    ///         parse large number of certificates from the system trust store. Therefore, creating a
-    ///         ``NIOSSLContext`` will likely allocate many thousand times and will also _perform blocking disk I/O_.
+    /// Creating a ``NIOSSLContext`` is expensive because BoringSSL usually loads and parses many
+    /// certificates from the system trust store, performing thousands of allocations and blocking
+    /// disk I/O.
     ///
-    /// - Warning: Avoid creating ``NIOSSLContext``s on any `EventLoop` because it does _blocking disk I/O_.
+    /// > Important: Avoid creating ``NIOSSLContext`` instances on any `EventLoop` because
+    /// > initialization performs blocking disk I/O.
     public convenience init(configuration: TLSConfiguration) throws {
         try self.init(configuration: configuration, callbackManager: nil)
     }
 
-    /// Initialize a context that will create multiple connections, all with the same
-    /// configuration, along with a callback that will be called when needed to decrypt any
-    /// encrypted private keys.
+    /// Creates an SSL context with a passphrase callback for decrypting encrypted private keys.
     ///
-    /// - Note: Creating a ``NIOSSLContext`` is a very expensive operation because BoringSSL will usually need to load and
-    ///         parse large number of certificates from the system trust store. Therefore, creating a
-    ///         ``NIOSSLContext`` will likely allocate many thousand times and will also _perform blocking disk I/O_.
+    /// Creating a ``NIOSSLContext`` is expensive because BoringSSL usually loads and parses many
+    /// certificates from the system trust store, performing thousands of allocations and blocking
+    /// disk I/O.
     ///
-    /// - Warning: Avoid creating ``NIOSSLContext``s on any `EventLoop` because it does _blocking disk I/O_.
+    /// > Important: Avoid creating ``NIOSSLContext`` instances on any `EventLoop` because
+    /// > initialization performs blocking disk I/O.
     ///
-    /// - parameters:
-    ///     - configuration: The ``TLSConfiguration`` to use for all the connections with this
-    ///         ``NIOSSLContext``.
-    ///     - passphraseCallback: The callback to use to decrypt any private keys used by this
-    ///         ``NIOSSLContext``. For more details on this parameter see the documentation for
-    ///         ``NIOSSLPassphraseCallback``.
+    /// - Parameters:
+    ///   - configuration: The ``TLSConfiguration`` to use for all connections created from this
+    ///     ``NIOSSLContext``.
+    ///   - passphraseCallback: A callback that decrypts encrypted private keys used by this
+    ///     ``NIOSSLContext``. See ``NIOSSLPassphraseCallback`` for details.
     public convenience init<T: Collection>(
         configuration: TLSConfiguration,
         passphraseCallback: @escaping NIOSSLPassphraseCallback<T>
