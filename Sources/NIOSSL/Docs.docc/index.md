@@ -29,7 +29,7 @@ let server = ServerBootstrap(group: group)
         let handler = NIOSSLServerHandler(context: sslContext)
 
         [...]
-        channel.pipeline.addHandler(handler)
+        channel.pipeline.syncOperations.addHandler(handler)
         [...]
     }
 ```
@@ -46,12 +46,12 @@ let client = ClientBootstrap(group: group)
         let handler = try NIOSSLClientHandler(context: sslContext)
 
         [...]
-        channel.pipeline.addHandler(handler)
+        channel.pipeline.syncOperations.addHandler(handler)
         [...]
     }
 ```
 
-Recent versions of SwiftNIO SSL support Swift 6.0 and newer. The following table lists the minimum Swift version for each release:
+Recent versions of SwiftNIO SSL support Swift 6.2 and newer. The following table lists the minimum Swift version for each release:
 
 SwiftNIO SSL        | Minimum Swift version
 --------------------|----------------------
@@ -64,7 +64,9 @@ SwiftNIO SSL        | Minimum Swift version
 `2.27.0 ..< 2.29.3` | 5.8
 `2.29.3 ..< 2.31.0` | 5.9
 `2.31.0 ..< 2.35.0` | 5.10
-`2.35.0 ...`        | 6.0
+`2.35.0 ..< 2.37.0` | 6.0
+`2.37.0 ..< 2.37.8` | 6.1
+`2.37.8 ..<`        | 6.2
 
 ## Topics
 
