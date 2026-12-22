@@ -328,7 +328,7 @@ private func sslContextCallback(ssl: OpaquePointer?, arg: UnsafeMutableRawPointe
 /// A thread-safe wrapper around BoringSSL's SSL context.
 ///
 /// Encapsulates BoringSSL's `SSL_CTX *` and can be shared across TLS connections in your app, even
-/// when those connections run on `Channel` instances from different `EventLoop` instances.
+/// when those connections run across different `Channel` and `EventLoop` instances.
 ///
 /// Creating a ``NIOSSLContext`` is expensive because BoringSSL usually loads and parses many
 /// certificates from the system trust store, performing thousands of allocations and blocking disk

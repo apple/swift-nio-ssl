@@ -509,7 +509,9 @@ public struct TLSConfiguration {
     /// Defaults to 5 seconds.
     public var shutdownTimeout: TimeAmount
 
-    /// A callback for logging TLS session keys in `SSLKEYLOGFILE` format.
+    /// A callback for logging TLS session keys.
+    ///
+    /// Use this callback to implement `SSLKEYLOGFILE` support.
     public var keyLogCallback: NIOSSLKeyLogCallback?
 
     /// The TLS renegotiation support mode for this configuration.
@@ -517,7 +519,8 @@ public struct TLSConfiguration {
 
     /// A Boolean value that indicates whether the server sends CA names derived from trust roots for client authentication.
     ///
-    /// Tells the client which CA-issued identity certificates the server accepts.
+    /// Uses ``trustRoots`` to tell the client which CA-issued identity certificates the server
+    /// accepts.
     public var sendCANameList: Bool
 
     private init(
@@ -1039,10 +1042,11 @@ extension TLSConfiguration {
         )
     }
 
-    /// Creates a TLS configuration for use with client-side contexts. This allows setting the ``NIOTLSCipher`` property specifically.
+    /// Creates a TLS configuration for client-side contexts with typed cipher suites.
     ///
-    /// This provides sensible defaults, and can be used without customisation. For server-side
-    /// contexts, you should use ``TLSConfiguration/makeServerConfiguration(certificateChain:privateKey:)`` instead.
+    /// Provides sensible defaults that you can use without customization. For server-side
+    /// contexts, use ``TLSConfiguration/makeServerConfiguration(certificateChain:privateKey:)``
+    /// instead.
     @available(*, deprecated, renamed: "makeClientConfiguration()")
     public static func forClient(
         cipherSuites: [NIOTLSCipher],
@@ -1078,10 +1082,11 @@ extension TLSConfiguration {
         )
     }
 
-    /// Creates a TLS configuration for use with client-side contexts.
+    /// Creates a TLS configuration for client-side contexts.
     ///
-    /// This provides sensible defaults, and can be used without customisation. For server-side
-    /// contexts, you should use ``TLSConfiguration/makeServerConfiguration(certificateChain:privateKey:)`` instead.
+    /// Provides sensible defaults that you can use without customization. For server-side
+    /// contexts, use ``TLSConfiguration/makeServerConfiguration(certificateChain:privateKey:)``
+    /// instead.
     @available(*, deprecated, renamed: "makeClientConfiguration()")
     public static func forClient(
         cipherSuites: String = defaultCipherSuites,
@@ -1113,10 +1118,11 @@ extension TLSConfiguration {
         )
     }
 
-    /// Creates a TLS configuration for use with client-side contexts.
+    /// Creates a TLS configuration for client-side contexts with explicit renegotiation support.
     ///
-    /// This provides sensible defaults, and can be used without customisation. For server-side
-    /// contexts, you should use ``TLSConfiguration/makeServerConfiguration(certificateChain:privateKey:)`` instead.
+    /// Provides sensible defaults that you can use without customization. For server-side
+    /// contexts, use ``TLSConfiguration/makeServerConfiguration(certificateChain:privateKey:)``
+    /// instead.
     @available(*, deprecated, renamed: "makeClientConfiguration()")
     public static func forClient(
         cipherSuites: String = defaultCipherSuites,
@@ -1149,10 +1155,11 @@ extension TLSConfiguration {
         )
     }
 
-    /// Creates a TLS configuration for use with client-side contexts.
+    /// Creates a TLS configuration for client-side contexts with signature algorithm overrides.
     ///
-    /// This provides sensible defaults, and can be used without customisation. For server-side
-    /// contexts, you should use ``TLSConfiguration/makeServerConfiguration(certificateChain:privateKey:)`` instead.
+    /// Provides sensible defaults that you can use without customization. For server-side
+    /// contexts, use ``TLSConfiguration/makeServerConfiguration(certificateChain:privateKey:)``
+    /// instead.
     @available(*, deprecated, renamed: "makeClientConfiguration()")
     public static func forClient(
         cipherSuites: String = defaultCipherSuites,
@@ -1187,10 +1194,11 @@ extension TLSConfiguration {
         )
     }
 
-    /// Creates a TLS configuration for use with client-side contexts.
+    /// Creates a TLS configuration for client-side contexts with additional trust roots.
     ///
-    /// This provides sensible defaults, and can be used without customisation. For server-side
-    /// contexts, you should use ``TLSConfiguration/makeServerConfiguration(certificateChain:privateKey:)`` instead.
+    /// Provides sensible defaults that you can use without customization. For server-side
+    /// contexts, use ``TLSConfiguration/makeServerConfiguration(certificateChain:privateKey:)``
+    /// instead.
     @available(*, deprecated, renamed: "makeClientConfiguration()")
     public static func forClient(
         cipherSuites: String = defaultCipherSuites,

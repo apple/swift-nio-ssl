@@ -124,7 +124,8 @@ public typealias NIOSSLCustomVerificationCallback = ([NIOSSLCertificate], EventL
 ///
 /// Because this callback runs on the event loop, you must not block or wait. You can perform
 /// asynchronous work off the event loop and complete the `EventLoopPromise` when verification
-/// finishes. Ensure it doesn't cause synchronous reentrant calls into ``NIOSSLHandler``.
+/// finishes. Ensure it doesn't cause synchronous reentrant calls into ``NIOSSLHandler``. Calling
+/// into ``NIOSSLHandler`` after leaving the event loop context is safe.
 ///
 /// > Warning: Setting this callback overrides _all_ certificate verification logic provided by
 /// > BoringSSL. Derive a validated chain *within* this callback (fetching any needed intermediate
@@ -148,7 +149,7 @@ public typealias _NIOAdditionalPeerCertificateVerificationCallback = (NIOSSLCert
     Void
 >
 
-/// A callback for logging TLS session keys in `SSLKEYLOGFILE` format.
+/// A callback for logging TLS session keys.
 ///
 /// Tools such as Wireshark can decrypt captured TLS traffic when given session keys in
 /// `SSLKEYLOGFILE` format. When set, SwiftNIO SSL calls this callback once per secret with a

@@ -932,7 +932,7 @@ extension NIOSSLHandler {
 }
 
 extension Channel {
-    /// Asynchronously retrieves the negotiated TLS version from the channel's SSL handler.
+    /// Retrieves the negotiated TLS version asynchronously from the channel's SSL handler.
     ///
     /// Queries ``NIOSSLHandler/tlsVersion`` on the `Channel` pipeline.
     public func nioSSL_tlsVersion() -> EventLoopFuture<TLSVersion?> {
@@ -941,7 +941,7 @@ extension Channel {
         }
     }
 
-    /// Asynchronously retrieves the verified peer certificate from the channel's SSL handler.
+    /// Retrieves the verified peer certificate asynchronously from the channel's SSL handler.
     ///
     /// Queries ``NIOSSLHandler/peerCertificate`` on the `Channel` pipeline.
     public func nioSSL_peerCertificate() -> EventLoopFuture<NIOSSLCertificate?> {
@@ -950,7 +950,7 @@ extension Channel {
         }
     }
 
-    /// Asynchronously retrieves the peer's validated certificate chain from the channel's SSL handler.
+    /// Retrieves the peer's validated certificate chain asynchronously from the channel's SSL handler.
     ///
     /// Queries ``NIOSSLHandler/peerValidatedCertificateChain`` on the `Channel` pipeline.
     public func nioSSL_peerValidatedCertificateChain() -> EventLoopFuture<ValidatedCertificateChain?> {
@@ -969,7 +969,7 @@ extension Channel {
 }
 
 extension ChannelPipeline.SynchronousOperations {
-    /// Synchronously retrieves the negotiated TLS version from the pipeline's SSL handler.
+    /// Retrieves the negotiated TLS version synchronously from the pipeline's SSL handler.
     ///
     /// Queries ``NIOSSLHandler/tlsVersion`` directly on the `ChannelPipeline`.
     public func nioSSL_tlsVersion() throws -> TLSVersion? {
@@ -977,7 +977,7 @@ extension ChannelPipeline.SynchronousOperations {
         return handler.tlsVersion
     }
 
-    /// Synchronously retrieves the verified peer certificate from the pipeline's SSL handler.
+    /// Retrieves the verified peer certificate synchronously from the pipeline's SSL handler.
     ///
     /// Queries ``NIOSSLHandler/peerCertificate`` directly on the `ChannelPipeline`.
     public func nioSSL_peerCertificate() throws -> NIOSSLCertificate? {
@@ -985,7 +985,7 @@ extension ChannelPipeline.SynchronousOperations {
         return handler.peerCertificate
     }
 
-    /// Synchronously retrieves the peer's validated certificate chain from the pipeline's SSL handler.
+    /// Retrieves the peer's validated certificate chain synchronously from the pipeline's SSL handler.
     ///
     /// Queries ``NIOSSLHandler/peerValidatedCertificateChain`` directly on the `ChannelPipeline`.
     public func nioSSL_peerValidatedCertificateChain() throws -> ValidatedCertificateChain? {
