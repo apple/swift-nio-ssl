@@ -14,38 +14,27 @@
 
 @_implementationOnly import CNIOBoringSSL
 
-/// An ``NIOSSLPassphraseCallback`` is a callback that will be invoked by NIOSSL when it needs to
-/// get access to a private key that is stored in encrypted form.
+/// A callback that SwiftNIO SSL invokes when it needs a passphrase to decrypt an encrypted private key.
 ///
-/// This callback will be invoked with one argument, a non-escaping closure that must be called with the
-/// passphrase. Failing to call the closure will cause decryption to fail.
+/// SwiftNIO SSL calls this callback with a non-escaping ``NIOSSLPassphraseSetter`` closure. Call
+/// that closure with the passphrase bytes; failing to call it causes decryption to fail.
 ///
-/// The reason this design has been used is to allow you to secure any memory storing the passphrase after
-/// use. We guarantee that after the ``NIOSSLPassphraseSetter`` closure has been invoked the `Collection`
-/// you have passed in will no longer be needed by BoringSSL, and so you can safely destroy any memory it
-/// may be using if you need to.
+/// BoringSSL no longer accesses the `Collection` you pass once ``NIOSSLPassphraseSetter`` returns,
+/// so you can safely scrub or destroy any memory storing the passphrase afterward.
 public typealias NIOSSLPassphraseCallback<Bytes: Collection> = (NIOSSLPassphraseSetter<Bytes>) throws -> Void
 where Bytes.Element == UInt8
 
-/// An ``NIOSSLPassphraseSetter`` is a closure that you must invoke to provide a passphrase to BoringSSL.
-/// It will be provided to you when your ``NIOSSLPassphraseCallback`` is invoked.
+/// A closure you invoke to supply passphrase bytes to BoringSSL during private key decryption.
+///
+/// SwiftNIO SSL passes this closure to your ``NIOSSLPassphraseCallback``.
 public typealias NIOSSLPassphraseSetter<Bytes: Collection> = (Bytes) -> Void where Bytes.Element == UInt8
 
-/// An internal protocol that exists to let us avoid problems with generic types.
+/// An internal protocol that type-erases generic passphrase callback managers for C interop.
 ///
-/// The issue we have here is that we want to allow users to use whatever collection type suits them best to set
-/// the passphrase. For this reason, ``NIOSSLPassphraseSetter`` is a generic function, generic over the `Collection`
-/// protocol. However, that causes us an issue, because we need to stuff that callback into an
-/// ``BoringSSLPassphraseCallbackManager`` in order to create an `Unmanaged` and round-trip the pointer through C code.
-///
-/// That makes ``BoringSSLPassphraseCallbackManager`` a generic object, and now we're in *real* trouble, becuase
-/// `Unmanaged` requires us to specify the *complete* type of the object we want to unwrap. In this case, we
-/// don't know it, because it's generic!
-///
-/// Our way out is to note that while the class itself is generic, the only function we want to call in the
-/// ``globalBoringSSLPassphraseCallback`` is not. Thus, rather than try to hold the actual specific ``BoringSSLPassphraseManager``,
-/// we can hold it inside a protocol existential instead, so long as that protocol existential gives us the correct
-/// function to call. Hence: ``CallbackManagerProtocol``, a private protocol with a single conforming type.
+/// Because ``NIOSSLPassphraseSetter`` is generic over `Collection`, ``BoringSSLPassphraseCallbackManager``
+/// is generic too and can't be unwrapped directly from `Unmanaged` inside
+/// ``globalBoringSSLPassphraseCallback``. Holding it through ``CallbackManagerProtocol`` avoids
+/// knowing the concrete collection type at the C callback boundary.
 internal protocol CallbackManagerProtocol: AnyObject {
     func invoke(buffer: UnsafeMutableBufferPointer<CChar>) -> CInt
 }
@@ -106,15 +95,11 @@ func globalBoringSSLPassphraseCallback(
     return cbManager.invoke(buffer: bufferPointer)
 }
 
-/// A reference to an BoringSSL private key object in the form of an `EVP_PKEY *`.
+/// A reference to a BoringSSL private key or custom private key implementation.
 ///
-/// This thin wrapper class allows us to use ARC to automatically manage
-/// the memory associated with this key. That ensures that BoringSSL
-/// will not free the underlying buffer until we are done with the key.
-///
-/// This class also provides several convenience constructors that allow users
-/// to obtain an in-memory representation of a key from a buffer of
-/// bytes or from a file path.
+/// Wraps a BoringSSL `EVP_PKEY *` with automatic reference counting so BoringSSL doesn't free the
+/// underlying key while Swift still references it. Convenience initializers load keys from byte
+/// buffers, file paths, or a ``NIOSSLCustomPrivateKey``.
 public final class NIOSSLPrivateKey {
     @usableFromInline
     internal enum Representation {
@@ -225,24 +210,21 @@ public final class NIOSSLPrivateKey {
         self.init(withReference: ref!)
     }
 
-    /// Create a ``NIOSSLPrivateKey`` from a file at a given path in either PEM or
-    /// DER format.
+    /// Creates a private key from a PEM or DER file at the specified path.
     ///
-    /// - parameters:
-    ///     - file: The path to the file to load.
-    ///     - format: The format of the key to load, either DER or PEM.
+    /// - Parameters:
+    ///   - file: The path to the file to load.
+    ///   - format: The format of the key to load, either DER or PEM.
     public convenience init(file: String, format: NIOSSLSerializationFormats) throws {
         try self.init(file: file, format: format, callbackManager: nil)
     }
 
-    /// Create a ``NIOSSLPrivateKey`` from a file at a given path in either PEM or
-    /// DER format, providing a passphrase callback.
+    /// Creates a private key from a PEM or DER file using a passphrase callback for encrypted keys.
     ///
-    /// - parameters:
-    ///     - file: The path to the file to load.
-    ///     - format: The format of the key to load, either DER or PEM.
-    ///     - passphraseCallback: A callback to invoke to obtain the passphrase for
-    ///         encrypted keys.
+    /// - Parameters:
+    ///   - file: The path to the file to load.
+    ///   - format: The format of the key to load, either DER or PEM.
+    ///   - passphraseCallback: A callback that supplies the passphrase for encrypted keys.
     public convenience init<T: Collection>(
         file: String,
         format: NIOSSLSerializationFormats,
@@ -252,39 +234,33 @@ public final class NIOSSLPrivateKey {
         try self.init(file: file, format: format, callbackManager: manager)
     }
 
-    /// Create a ``NIOSSLPrivateKey`` from a buffer of bytes in either PEM or
-    /// DER format.
+    /// Creates a private key from a buffer of signed bytes in PEM or DER format.
     ///
-    /// - parameters:
-    ///     - buffer: The key bytes.
-    ///     - format: The format of the key to load, either DER or PEM.
+    /// - Parameters:
+    ///   - buffer: The key bytes.
+    ///   - format: The format of the key to load, either DER or PEM.
     /// - SeeAlso: ``NIOSSLPrivateKey/init(bytes:format:)``
     @available(*, deprecated, renamed: "NIOSSLPrivateKey.init(bytes:format:)")
     public convenience init(buffer: [Int8], format: NIOSSLSerializationFormats) throws {
         try self.init(bytes: buffer.map(UInt8.init), format: format)
     }
 
-    /// Create a ``NIOSSLPrivateKey`` from a buffer of bytes in either PEM or
-    /// DER format.
+    /// Creates a private key from a buffer of bytes in PEM or DER format.
     ///
-    /// - parameters:
-    ///     - bytes: The key bytes.
-    ///     - format: The format of the key to load, either DER or PEM.
+    /// - Parameters:
+    ///   - bytes: The key bytes.
+    ///   - format: The format of the key to load, either DER or PEM.
     public convenience init(bytes: [UInt8], format: NIOSSLSerializationFormats) throws {
         try self.init(bytes: bytes, format: format, callbackManager: nil)
     }
 
-    /// Create a ``NIOSSLPrivateKey`` from a buffer of bytes in either PEM or
-    /// DER format.
+    /// Creates a private key from signed bytes in PEM or DER format using a passphrase callback.
     ///
-    /// - parameters:
-    ///     - buffer: The key bytes.
-    ///     - format: The format of the key to load, either DER or PEM.
-    ///     - passphraseCallback: Optionally a callback to invoke to obtain the passphrase for
-    ///         encrypted keys. If not provided, or set to `nil`, the default BoringSSL
-    ///         behaviour will be used, which prints a prompt and requests the passphrase from
-    ///         stdin.
-    /// - SeeAlso: `NIOSSLPrivateKey.init(bytes:format:passphraseCallback:)`
+    /// - Parameters:
+    ///   - buffer: The key bytes.
+    ///   - format: The format of the key to load, either DER or PEM.
+    ///   - passphraseCallback: A callback that supplies the passphrase for encrypted keys.
+    /// - SeeAlso: ``NIOSSLPrivateKey/init(bytes:format:passphraseCallback:)``
     @available(*, deprecated, renamed: "NIOSSLPrivateKey.init(bytes:format:passphraseCallback:)")
     public convenience init<T: Collection>(
         buffer: [Int8],
@@ -294,16 +270,12 @@ public final class NIOSSLPrivateKey {
         try self.init(bytes: buffer.map(UInt8.init), format: format, passphraseCallback: passphraseCallback)
     }
 
-    /// Create a ``NIOSSLPrivateKey`` from a buffer of bytes in either PEM or
-    /// DER format.
+    /// Creates a private key from bytes in PEM or DER format using a passphrase callback.
     ///
-    /// - parameters:
-    ///     - bytes: The key bytes.
-    ///     - format: The format of the key to load, either DER or PEM.
-    ///     - passphraseCallback: Optionally a callback to invoke to obtain the passphrase for
-    ///         encrypted keys. If not provided, or set to `nil`, the default BoringSSL
-    ///         behaviour will be used, which prints a prompt and requests the passphrase from
-    ///         stdin.
+    /// - Parameters:
+    ///   - bytes: The key bytes.
+    ///   - format: The format of the key to load, either DER or PEM.
+    ///   - passphraseCallback: A callback that supplies the passphrase for encrypted keys.
     public convenience init<T: Collection>(
         bytes: [UInt8],
         format: NIOSSLSerializationFormats,
@@ -313,28 +285,23 @@ public final class NIOSSLPrivateKey {
         try self.init(bytes: bytes, format: format, callbackManager: manager)
     }
 
-    /// Create a ``NIOSSLPrivateKey`` from a custom private key callback.
+    /// Creates a private key backed by a custom private key implementation.
     ///
-    /// The private key, in addition to needing to conform to ``NIOSSLCustomPrivateKey``,
-    /// is also required to be `Hashable`. This is because ``NIOSSLPrivateKey``s are `Hashable`.
+    /// `customPrivateKey` must conform to both ``NIOSSLCustomPrivateKey`` and `Hashable` because
+    /// ``NIOSSLPrivateKey`` conforms to `Hashable`.
     ///
-    /// - parameters:
-    ///     - customPrivateKey: The custom private key to use with the TLS certificate.
+    /// - Parameters:
+    ///   - customPrivateKey: The custom private key to use with the TLS certificate.
     @inlinable
     public init<CustomKey: NIOSSLCustomPrivateKey & Hashable>(customPrivateKey: CustomKey) {
         self.representation = .custom(AnyNIOSSLCustomPrivateKey(customPrivateKey))
     }
 
-    /// Create an NIOSSLPrivateKey wrapping a pointer into BoringSSL.
+    /// Creates a private key wrapping an owned BoringSSL `EVP_PKEY` pointer.
     ///
-    /// This is a function that should be avoided as much as possible because it plays poorly with
-    /// BoringSSL's reference-counted memory. This function does not increment the reference count for the EVP_PKEY
-    /// object here, nor does it duplicate it: it just takes ownership of the copy here. This object
-    /// **will** deallocate the underlying EVP_PKEY object when deinited, and so if you need to keep that
-    /// EVP_PKEY object alive you create a new EVP_PKEY before passing that object here.
-    ///
-    /// In general, however, this function should be avoided in favour of one of the convenience
-    /// initializers, which ensure that the lifetime of the EVP_PKEY object is better-managed.
+    /// Avoid this method when possible because it takes ownership without incrementing BoringSSL's
+    /// reference count or duplicating the `EVP_PKEY` object, and frees it on deinitialization.
+    /// Prefer the convenience initializers instead.
     static internal func fromUnsafePointer(takingOwnership pointer: OpaquePointer) -> NIOSSLPrivateKey {
         NIOSSLPrivateKey(withReference: pointer)
     }
@@ -403,8 +370,7 @@ extension NIOSSLPrivateKey {
         }
     }
 
-    /// Extracts the bytes of this private key in DER format.
-    /// - Returns: The DER-encoded bytes for this private key.
+    /// The DER-encoded bytes for this private key.
     public var derBytes: [UInt8] {
         get throws {
             switch self.representation {

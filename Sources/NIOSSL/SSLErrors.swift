@@ -15,7 +15,7 @@
 @_implementationOnly import CNIOBoringSSL
 import NIOCore
 
-/// Wraps a single error from BoringSSL.
+/// A single error reported by BoringSSL.
 public struct BoringSSLInternalError: Equatable, CustomStringConvertible, Sendable {
     private enum Backing: Hashable {
         case boringSSLErrorInfo(UInt32, String, UInt)
@@ -110,10 +110,10 @@ public enum NIOSSLError: Error {
 
 extension NIOSSLError: Equatable {}
 
-/// Closing the TLS channel cleanly timed out, so it was closed uncleanly.
+/// An error indicating that orderly TLS shutdown timed out and the channel closed uncleanly.
 public struct NIOSSLCloseTimedOutError: Error {}
 
-/// An enum that wraps individual BoringSSL errors directly.
+/// Individual error codes reported by BoringSSL.
 public enum BoringSSLError: Error {
     case noError
     case zeroReturn
@@ -184,24 +184,25 @@ extension BoringSSLError {
     }
 }
 
-/// Represents errors that may occur while attempting to unwrap TLS from a connection.
+/// Errors that can occur when unwrapping TLS from a connection.
 public enum NIOTLSUnwrappingError: Error {
-    /// The TLS channel has already been closed, so it is not possible to unwrap it.
+    /// The TLS channel is already closed and can't be unwrapped.
     case alreadyClosed
 
-    /// The internal state of the handler is not able to process the unwrapping request.
+    /// The handler's internal state can't process the unwrapping request.
     case invalidInternalState
 
-    /// We were unwrapping the connection, but during the unwrap process a close call
-    /// was made. This means the connection is now closed, not unwrapped.
+    /// A close request arrived during TLS unwrapping, leaving the connection closed rather than unwrapped.
     case closeRequestedDuringUnwrap
 
-    /// This write was failed because the channel was unwrapped before it was flushed.
+    /// A write failed because the channel unwrapped before the write flushed.
     case unflushedWriteOnUnwrap
 }
 
-/// This structure contains errors added to NIOSSL after the original ``NIOSSLError`` enum was
-/// shipped. This is an extensible error object that allows us to evolve it going forward.
+/// An extensible error type for errors added after the original SSL error enumeration.
+///
+/// Contains errors added to SwiftNIO SSL after ``NIOSSLError`` shipped, allowing new error cases
+/// without breaking source compatibility.
 public struct NIOSSLExtraError: Error {
     private var baseError: NIOSSLExtraError.BaseError
 
@@ -228,30 +229,30 @@ extension NIOSSLExtraError {
 }
 
 extension NIOSSLExtraError {
-    /// NIOSSL was unable to validate the hostname presented by the remote peer.
+    /// SwiftNIO SSL couldn't validate the hostname presented by the remote peer.
     public static let failedToValidateHostname = NIOSSLExtraError(
         baseError: .failedToValidateHostname,
         description: nil
     )
 
-    /// The server hostname provided by the user cannot match any names in the certificate due to containing invalid characters.
+    /// The provided server hostname contains invalid characters and can't match any name in the certificate.
     public static let serverHostnameImpossibleToMatch = NIOSSLExtraError(
         baseError: .serverHostnameImpossibleToMatch,
         description: nil
     )
 
-    /// IP addresses may not be used in SNI.
+    /// IP addresses aren't allowed in Server Name Indication (SNI).
     public static let cannotUseIPAddressInSNI = NIOSSLExtraError(baseError: .cannotUseIPAddressInSNI, description: nil)
 
-    /// The SNI hostname requirements have not been met.
+    /// The provided SNI hostname doesn't meet SNI requirements.
     ///
-    /// - note: Should the provided SNI hostname be an IP address instead, ``cannotUseIPAddressInSNI`` is thrown instead
-    ///         of this error.
+    /// > Note: If the provided SNI hostname is an IP address, SwiftNIO SSL throws
+    /// > ``cannotUseIPAddressInSNI`` instead.
     ///
-    /// Reasons a hostname might not meet the requirements:
-    /// - hostname in UTF8 is more than 255 bytes
-    /// - hostname is the empty string
-    /// - hostname contains the `0` unicode scalar (which would be encoded as the `0` byte which is unsupported).
+    /// A hostname fails these requirements if:
+    /// - Its UTF-8 encoding exceeds 255 bytes.
+    /// - It is empty.
+    /// - It contains the `0` Unicode scalar (which encodes as an unsupported `0` byte).
     public static let invalidSNIHostname = NIOSSLExtraError(baseError: .invalidSNIHostname, description: nil)
 
     /// The private key file for the TLS configuration has an unknown type.

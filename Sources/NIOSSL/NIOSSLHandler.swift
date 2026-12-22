@@ -16,15 +16,12 @@
 import NIOCore
 import NIOTLS
 
-/// The base class for all NIOSSL handlers.
+/// The base class for SwiftNIO SSL channel handlers.
 ///
-/// This class cannot actually be instantiated by users directly: instead, users must select
-/// which mode they would like their handler to operate in, client or server.
-///
-/// This class exists to deal with the reality that for almost the entirety of the lifetime
-/// of a TLS connection there is no meaningful distinction between a server and a client.
-/// For this reason almost the entirety of the implementation for the channel and server
-/// handlers in NIOSSL is shared, in the form of this parent class.
+/// You can't instantiate ``NIOSSLHandler`` directly; instead, use ``NIOSSLClientHandler`` for
+/// client connections or ``NIOSSLServerHandler`` for server connections. Because client and server
+/// TLS connections share nearly all behavior after initialization, both subclasses inherit their
+/// implementation from this base class.
 public class NIOSSLHandler: ChannelInboundHandler, ChannelOutboundHandler, RemovableChannelHandler {
     /// The default maximum write size. We cannot pass writes larger than this size to
     /// BoringSSL.
@@ -889,37 +886,35 @@ public class NIOSSLHandler: ChannelInboundHandler, ChannelOutboundHandler, Remov
 extension NIOSSLHandler: Sendable {}
 
 extension NIOSSLHandler {
-    /// Variable that can be queried during the connection lifecycle to grab the ``TLSVersion`` used on this connection.
+    /// The TLS version negotiated for this connection, or nil if unavailable.
     ///
-    /// This variable **is not thread-safe**: you **must** call it from the correct event
-    /// loop thread.
+    /// > Important: This property isn't thread-safe; access it only on the channel's event loop.
     public var tlsVersion: TLSVersion? {
         self.connection.getTLSVersionForConnection()
     }
 
-    /// Return a NIOSSLCertificate from the verified peer after handshake has completed.
+    /// The verified peer certificate after the handshake completes, or nil if unavailable.
     ///
-    /// Similar to getTlsVersionForConnection this **is not thread safe**.
+    /// > Important: This property isn't thread-safe; access it only on the channel's event loop.
     public var peerCertificate: NIOSSLCertificate? {
         self.connection.getPeerCertificate()
     }
 
-    /// Return the *validated* certificate chain from the verified peer after handshake has completed.
+    /// The validated certificate chain from the verified peer after the handshake completes, or nil if unavailable.
     ///
-    /// This property will only contain a value if the handler was initialized with a custom certificate verification
-    /// callback (``NIOSSLCustomVerificationCallbackWithMetadata``) *and* if the promise in the callback was
-    /// successfully completed with ``NIOSSLVerificationResultWithMetadata/certificateVerified(_:)`` (containing a
-    /// ``VerificationMetadata`` instance with a ``ValidatedCertificateChain``). If either of these conditions are not
-    /// met, this property will be `nil`.
+    /// This property contains a value only when you initialize the handler with a
+    /// ``NIOSSLCustomVerificationCallbackWithMetadata`` callback and complete its promise with
+    /// ``NIOSSLVerificationResultWithMetadata/certificateVerified(_:)`` carrying a
+    /// ``VerificationMetadata`` with a ``ValidatedCertificateChain``. Otherwise, it's `nil`.
     ///
-    /// To create a `NIOSSLClientHandler` handler with a custom verification callback that can return the certificate
-    /// chain, use:
-    /// - ``NIOSSLClientHandler/init(context:serverHostname:customVerificationCallbackWithMetadata:)`` or
+    /// To create a ``NIOSSLClientHandler`` with a metadata-returning custom verification callback,
+    /// use:
+    /// - ``NIOSSLClientHandler/init(context:serverHostname:customVerificationCallbackWithMetadata:)``
     /// - ``NIOSSLClientHandler/init(context:serverHostname:configuration:customVerificationCallbackWithMetadata:)``
-    /// For `NIOSSLServerHandler`, use:
-    /// - ``NIOSSLServerHandler/init(context:customVerificationCallbackWithMetadata:)`` or
-    /// - ``NIOSSLServerHandler/init(context:configuration:customVerificationCallbackWithMetadata:)``
     ///
+    /// For ``NIOSSLServerHandler``, use:
+    /// - ``NIOSSLServerHandler/init(context:customVerificationCallbackWithMetadata:)``
+    /// - ``NIOSSLServerHandler/init(context:configuration:customVerificationCallbackWithMetadata:)``
     public var peerValidatedCertificateChain: ValidatedCertificateChain? {
         self.connection.customVerificationManager?.verificationMetadata?.validatedCertificateChain
     }
@@ -937,21 +932,27 @@ extension NIOSSLHandler {
 }
 
 extension Channel {
-    ///  API to extract the ``TLSVersion`` from off the `Channel`.
+    /// Asynchronously retrieves the negotiated TLS version from the channel's SSL handler.
+    ///
+    /// Queries ``NIOSSLHandler/tlsVersion`` on the `Channel` pipeline.
     public func nioSSL_tlsVersion() -> EventLoopFuture<TLSVersion?> {
         self.pipeline.handler(type: NIOSSLHandler.self).map {
             $0.tlsVersion
         }
     }
 
-    /// API to retrieve the verified NIOSSLCertificate of the peer off the 'Channel'
+    /// Asynchronously retrieves the verified peer certificate from the channel's SSL handler.
+    ///
+    /// Queries ``NIOSSLHandler/peerCertificate`` on the `Channel` pipeline.
     public func nioSSL_peerCertificate() -> EventLoopFuture<NIOSSLCertificate?> {
         self.pipeline.handler(type: NIOSSLHandler.self).map {
             $0.peerCertificate
         }
     }
 
-    /// API to retrieve the *validated* certificate chain of the peer. See ``NIOSSLHandler/peerValidatedCertificateChain``.
+    /// Asynchronously retrieves the peer's validated certificate chain from the channel's SSL handler.
+    ///
+    /// Queries ``NIOSSLHandler/peerValidatedCertificateChain`` on the `Channel` pipeline.
     public func nioSSL_peerValidatedCertificateChain() -> EventLoopFuture<ValidatedCertificateChain?> {
         self.pipeline.handler(type: NIOSSLHandler.self).map {
             $0.peerValidatedCertificateChain
@@ -968,19 +969,25 @@ extension Channel {
 }
 
 extension ChannelPipeline.SynchronousOperations {
-    /// API to query the ``TLSVersion`` directly from the `ChannelPipeline`.
+    /// Synchronously retrieves the negotiated TLS version from the pipeline's SSL handler.
+    ///
+    /// Queries ``NIOSSLHandler/tlsVersion`` directly on the `ChannelPipeline`.
     public func nioSSL_tlsVersion() throws -> TLSVersion? {
         let handler = try self.handler(type: NIOSSLHandler.self)
         return handler.tlsVersion
     }
 
-    /// API to retrieve the verified NIOSSLCertificate of the peer directly from the 'ChannelPipeline'
+    /// Synchronously retrieves the verified peer certificate from the pipeline's SSL handler.
+    ///
+    /// Queries ``NIOSSLHandler/peerCertificate`` directly on the `ChannelPipeline`.
     public func nioSSL_peerCertificate() throws -> NIOSSLCertificate? {
         let handler = try self.handler(type: NIOSSLHandler.self)
         return handler.peerCertificate
     }
 
-    /// API to retrieve the *validated* certificate chain of the peer. See ``NIOSSLHandler/peerValidatedCertificateChain``.
+    /// Synchronously retrieves the peer's validated certificate chain from the pipeline's SSL handler.
+    ///
+    /// Queries ``NIOSSLHandler/peerValidatedCertificateChain`` directly on the `ChannelPipeline`.
     public func nioSSL_peerValidatedCertificateChain() throws -> ValidatedCertificateChain? {
         let handler = try self.handler(type: NIOSSLHandler.self)
         return handler.peerValidatedCertificateChain
@@ -996,22 +1003,18 @@ extension ChannelPipeline.SynchronousOperations {
 
 // MARK:- Extension APIs for users.
 extension NIOSSLHandler {
-    /// Called to instruct this handler to perform an orderly TLS shutdown and then remove itself
-    /// from the pipeline. This will leave the connection established, but remove the TLS wrapper
-    /// from it.
+    /// Performs an orderly TLS shutdown and removes this handler from the pipeline.
     ///
-    /// This will send a `CLOSE_NOTIFY` and wait for the corresponding `CLOSE_NOTIFY`. When that next
-    /// `CLOSE_NOTIFY` is received, this handler will pass on all pending writes and remove itself
-    /// from the channel pipeline. If the shutdown times out then an error will fire down the
-    /// pipeline, this handler will remove itself from the pipeline, but the channel will not be
-    /// automatically closed.
+    /// Leaves the underlying connection established while removing the TLS wrapper. The handler
+    /// sends a `CLOSE_NOTIFY` alert and waits for the peer's `CLOSE_NOTIFY`. When the response
+    /// arrives, the handler flushes pending writes and removes itself from the pipeline. If the
+    /// shutdown times out, the handler fires an error through the pipeline and removes itself
+    /// without closing the channel.
     ///
-    /// This function **is not thread-safe**: you **must** call it from the correct event
-    /// loop thread.
+    /// > Important: This method isn't thread-safe; call it only on the channel's event loop.
     ///
-    /// - parameters:
-    ///     - promise: An `EventLoopPromise` that will be completed when the unwrapping has
-    ///         completed.
+    /// - Parameters:
+    ///   - promise: An `EventLoopPromise` that completes when TLS unwrapping finishes.
     public func stopTLS(promise: EventLoopPromise<Void>?) {
         switch self.state {
         case .unwrapping, .closing:

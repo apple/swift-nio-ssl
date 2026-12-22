@@ -12,17 +12,16 @@
 //
 //===----------------------------------------------------------------------===//
 
-/// Auto-zeroing storage for data in memory.
+/// Auto-zeroing storage for sensitive bytes in memory.
 ///
-/// ``NIOSSLSecureBytes`` uses a best-effort strategy to try to remove data from memory when it is no longer in use, by
-/// automatically zeroing the heap memory it uses. This is best-effort becuase it's easy for users to accidentally copy
-/// data out of this structure. To get its best effect, do not copy this data out into another type, but operate on
-/// ``NIOSSLSecureBytes`` generically or specifically.
+/// ``NIOSSLSecureBytes`` uses a best-effort strategy to zero its heap memory when it's no longer in
+/// use. Because copying data into another type defeats this protection, operate on
+/// ``NIOSSLSecureBytes`` directly whenever possible.
 public struct NIOSSLSecureBytes {
     @usableFromInline
     var backing: Backing
 
-    /// Create an empty ``NIOSSLSecureBytes``.
+    /// Creates an empty secure byte buffer.
     @inlinable
     public init() {
         self = .init(count: 0)
@@ -60,9 +59,9 @@ public struct NIOSSLSecureBytes {
 extension NIOSSLSecureBytes: @unchecked Sendable {}
 
 extension NIOSSLSecureBytes {
-    /// Append the contents of a collection of bytes to this ``NIOSSLSecureBytes``.
+    /// Appends the bytes of a collection to this secure byte buffer.
     ///
-    /// - parameter data: The `data` to add to the ``NIOSSLSecureBytes``.
+    /// - Parameter data: The bytes to append to this ``NIOSSLSecureBytes``.
     @inlinable
     mutating public func append<C: Collection>(_ data: C) where C.Element == UInt8 {
         let requiredCapacity = self.count + data.count

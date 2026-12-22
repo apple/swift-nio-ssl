@@ -17,32 +17,28 @@
 
 /// A container for a single PKCS#12 bundle.
 ///
-/// PKCS#12 is a specification that defines an archive format for storing multiple
-/// cryptographic objects together in one file. Its most common usage, and the one
-/// that SwiftNIO is most interested in, is its use to bundle one or more X.509
-/// certificates (``NIOSSLCertificate``) together with an associated private key
-/// (``NIOSSLPrivateKey``).
+/// PKCS#12 defines an archive format for storing multiple cryptographic objects in one file, most
+/// commonly bundling one or more X.509 certificates (``NIOSSLCertificate``) with an associated
+/// private key (``NIOSSLPrivateKey``).
 ///
 /// ### Working with TLSConfiguration
 ///
-/// In many cases users will want to configure a ``TLSConfiguration`` with the data
-/// from a PKCS#12 bundle. This object assists in unpacking that bundle into its
-/// associated pieces.
+/// Unpack a PKCS#12 bundle to configure a ``TLSConfiguration``:
 ///
-/// If you have a PKCS12 bundle, you configure a ``TLSConfiguration`` like this:
-///
-///     let p12Bundle = NIOSSLPKCS12Bundle(file: pathToMyP12)
-///     let config = TLSConfiguration.makeServerConfiguration(
-///         certificateChain: p12Bundle.certificateChain,
-///         privateKey: p12Bundle.privateKey
-///     )
-///
-/// The created ``TLSConfiguration`` can then be safely used for your endpoint.
+/// ```swift
+/// let p12Bundle = NIOSSLPKCS12Bundle(file: pathToMyP12)
+/// let config = TLSConfiguration.makeServerConfiguration(
+///     certificateChain: p12Bundle.certificateChain,
+///     privateKey: p12Bundle.privateKey
+/// )
+/// ```
 public struct NIOSSLPKCS12Bundle: Hashable {
-    /// The chain of ``NIOSSLCertificate`` objects in the PKCS#12 bundle.
+    /// The certificate chain contained in the PKCS#12 bundle.
+    ///
+    /// Contains ``NIOSSLCertificate`` values starting with the leaf certificate.
     public let certificateChain: [NIOSSLCertificate]
 
-    /// The ``NIOSSLPrivateKey`` object for the leaf certificate in the PKCS#12 bundle.
+    /// The private key for the leaf certificate in the PKCS#12 bundle.
     public let privateKey: NIOSSLPrivateKey
 
     private init<Bytes: Collection>(ref: OpaquePointer, passphrase: Bytes?) throws where Bytes.Element == UInt8 {
@@ -82,12 +78,11 @@ public struct NIOSSLPKCS12Bundle: Hashable {
 
     }
 
-    /// Create a ``NIOSSLPKCS12Bundle`` from the given bytes in memory,
-    /// optionally decrypting the bundle with the given passphrase.
+    /// Creates a PKCS#12 bundle from in-memory bytes, optionally decrypting with a passphrase.
     ///
-    /// - parameters:
-    ///     - buffer: The bytes of the PKCS#12 bundle.
-    ///     - passphrase: The passphrase used for the bundle, as a sequence of UTF-8 bytes.
+    /// - Parameters:
+    ///   - buffer: The bytes of the PKCS#12 bundle.
+    ///   - passphrase: The passphrase used for the bundle, as a sequence of UTF-8 bytes.
     public init<Bytes: Collection>(buffer: [UInt8], passphrase: Bytes?) throws where Bytes.Element == UInt8 {
         guard boringSSLIsInitialized else { fatalError("Failed to initialize BoringSSL") }
 
@@ -109,12 +104,11 @@ public struct NIOSSLPKCS12Bundle: Hashable {
         }
     }
 
-    /// Create a ``NIOSSLPKCS12Bundle`` from the given bytes on disk,
-    /// optionally decrypting the bundle with the given passphrase.
+    /// Creates a PKCS#12 bundle from a file on disk, optionally decrypting with a passphrase.
     ///
-    /// - parameters:
-    ///     - file: The path to the PKCS#12 bundle on disk.
-    ///     - passphrase: The passphrase used for the bundle, as a sequence of UTF-8 bytes.
+    /// - Parameters:
+    ///   - file: The path to the PKCS#12 bundle on disk.
+    ///   - passphrase: The passphrase used for the bundle, as a sequence of UTF-8 bytes.
     public init<Bytes: Collection>(file: String, passphrase: Bytes?) throws where Bytes.Element == UInt8 {
         guard boringSSLIsInitialized else { fatalError("Failed to initialize BoringSSL") }
 
@@ -135,24 +129,22 @@ public struct NIOSSLPKCS12Bundle: Hashable {
         }
     }
 
-    /// Create a ``NIOSSLPKCS12Bundle`` from the given bytes on disk,
-    /// assuming it has no passphrase.
+    /// Creates a PKCS#12 bundle from an unencrypted file on disk.
     ///
-    /// If the bundle does have a passphrase, call ``init(file:passphrase:)`` instead.
+    /// If the bundle requires a passphrase, call ``init(file:passphrase:)`` instead.
     ///
-    /// - parameters:
-    ///     - file: The path to the PKCS#12 bundle on disk.
+    /// - Parameters:
+    ///   - file: The path to the PKCS#12 bundle on disk.
     public init(file: String) throws {
         try self.init(file: file, passphrase: Optional<[UInt8]>.none)
     }
 
-    /// Create a ``NIOSSLPKCS12Bundle`` from the given bytes in memory,
-    /// assuming it has no passphrase.
+    /// Creates a PKCS#12 bundle from unencrypted in-memory bytes.
     ///
-    /// If the bundle does have a passphrase, call ``init(buffer:passphrase:)`` instead.
+    /// If the bundle requires a passphrase, call ``init(buffer:passphrase:)`` instead.
     ///
-    /// - parameters:
-    ///     - buffer: The bytes of the PKCS#12 bundle.
+    /// - Parameters:
+    ///   - buffer: The bytes of the PKCS#12 bundle.
     public init(buffer: [UInt8]) throws {
         try self.init(buffer: buffer, passphrase: Optional<[UInt8]>.none)
     }
@@ -161,13 +153,13 @@ public struct NIOSSLPKCS12Bundle: Hashable {
 extension NIOSSLPKCS12Bundle: Sendable {}
 
 extension NIOSSLPKCS12Bundle {
-    /// Create a ``NIOSSLPKCS12Bundle`` from the given certificate chain and private key.
-    /// This constructor is particularly useful to create a new PKCS#12 file:
-    /// call ``serialize(passphrase:)`` to get the bytes making up the file.
+    /// Creates a PKCS#12 bundle from a certificate chain and leaf private key.
     ///
-    /// - parameters:
-    ///  - certificateChain: The chain of ``NIOSSLCertificate`` objects in the PKCS#12 bundle.
-    ///  - privateKey: The ``NIOSSLPrivateKey`` object for the leaf certificate in the PKCS#12 bundle.
+    /// Call ``serialize(passphrase:)`` on the resulting bundle to produce PKCS#12 bytes.
+    ///
+    /// - Parameters:
+    ///   - certificateChain: The chain of ``NIOSSLCertificate`` values in the PKCS#12 bundle.
+    ///   - privateKey: The ``NIOSSLPrivateKey`` for the leaf certificate in the PKCS#12 bundle.
     public init(
         certificateChain: [NIOSSLCertificate],
         privateKey: NIOSSLPrivateKey
@@ -176,16 +168,15 @@ extension NIOSSLPKCS12Bundle {
         self.privateKey = privateKey
     }
 
-    /// Serialize this bundle into a PKCS#12 file.
+    /// Serializes this bundle into PKCS#12 format protected by the specified passphrase.
     ///
-    /// The first certificate of the `certificateChain` array will be considered the "primary" certificate for
-    /// this PKCS#12, and the bundle's`privateKey` must be its corresponding private key.
-    /// The other certificates included in `certificates`, if any, will be considered as additional
-    /// certificates in the certificate chain.
+    /// The first certificate in ``certificateChain`` is the “primary” certificate for this PKCS#12
+    /// bundle, and ``privateKey`` must be its corresponding private key. Remaining certificates in
+    /// ``certificateChain``, if any, are included as extra chain certificates.
     ///
     /// - Parameters:
-    ///   - passphrase: The password with which to protect this PKCS#12 file.
-    /// - Returns: An array of bytes making up the PKCS#12 file.
+    ///   - passphrase: The password protecting this PKCS#12 bundle.
+    /// - Returns: The serialized bytes of the PKCS#12 file.
     public func serialize<Bytes: Collection>(
         passphrase: Bytes
     ) throws -> [UInt8] where Bytes.Element == UInt8 {

@@ -23,7 +23,7 @@ public enum TLSVersion: Sendable {
     case tlsv13
 }
 
-/// Places NIOSSL can obtain certificates from.
+/// Sources from which SwiftNIO SSL can obtain certificates.
 public enum NIOSSLCertificateSource: Hashable, Sendable {
     @available(
         *,
@@ -35,37 +35,38 @@ public enum NIOSSLCertificateSource: Hashable, Sendable {
     case certificate(NIOSSLCertificate)
 }
 
-/// Places NIOSSL can obtain private keys from.
+/// Sources from which SwiftNIO SSL can obtain private keys.
 public enum NIOSSLPrivateKeySource: Hashable {
-    /// Path to file in PEM or ASN1 format to load private key from
+    /// Path to a PEM or ASN.1 file containing a private key.
     ///
-    /// File Extensions | Expected file format
-    /// --------------- | --------------------
-    /// `.pem`          | PEM
-    /// `.der or .key`  | ASN1
+    /// File extension | Expected file format
+    /// ---------------|---------------------
+    /// `.pem`         | PEM
+    /// `.der`, `.key` | ASN.1
     @available(*, deprecated, message: "Use 'NIOSSLPrivateKeySource.privateKey(NIOSSLPrivateKey)' to set private key")
     case file(String)
 
-    /// Loaded Private key
+    /// A loaded private key.
     case privateKey(NIOSSLPrivateKey)
 }
 
 extension NIOSSLPrivateKeySource: Sendable {}
 
-/// Places NIOSSL can obtain a trust store from.
+/// Sources from which SwiftNIO SSL can obtain a trust store.
 public enum NIOSSLTrustRoots: Hashable, Sendable {
-    /// Path to either a file of CA certificates in PEM format, or a directory containing CA certificates in PEM format.
+    /// A path to a PEM file of CA certificates, or a directory containing PEM CA certificate files.
     ///
-    /// If a path to a file is provided, the file can contain several CA certificates identified by
+    /// When you specify a file path, the file can contain multiple CA certificates delimited by:
     ///
-    ///     -----BEGIN CERTIFICATE-----
-    ///     ... (CA certificate in base64 encoding) ...
-    ///     -----END CERTIFICATE-----
+    /// ```
+    /// -----BEGIN CERTIFICATE-----
+    /// ... (CA certificate in base64 encoding) ...
+    /// -----END CERTIFICATE-----
+    /// ```
     ///
-    /// sequences. Before, between, and after the certificates, text is allowed which can be used e.g.
-    /// for descriptions of the certificates.
-    ///
-    /// If a path to a directory is provided, the files each contain one CA certificate in PEM format.
+    /// You can include text before, between, and after certificates --- for example, certificate
+    /// descriptions. When you specify a directory path, each file in the directory contains one
+    /// CA certificate in PEM format.
     case file(String)
 
     /// A list of certificates.
@@ -84,23 +85,27 @@ public enum NIOSSLTrustRoots: Hashable, Sendable {
     }
 }
 
-/// Places NIOSSL can obtain additional trust roots from.
+/// Sources from which SwiftNIO SSL can obtain additional trust roots.
 public enum NIOSSLAdditionalTrustRoots: Hashable, Sendable {
-    /// See ``NIOSSLTrustRoots/file(_:)``
+    /// A path to a PEM file or directory of CA certificates.
+    ///
+    /// See ``NIOSSLTrustRoots/file(_:)``.
     case file(String)
 
-    /// See ``NIOSSLTrustRoots/certificates(_:)``
+    /// A list of CA certificates.
+    ///
+    /// See ``NIOSSLTrustRoots/certificates(_:)``.
     case certificates([NIOSSLCertificate])
 }
 
-/// Available ciphers to use for TLS instead of a string based representation.
+/// TLS cipher suites represented by their RFC code points.
 public struct NIOTLSCipher: RawRepresentable, Hashable, Sendable {
-    /// Construct a ``NIOTLSCipher`` from the RFC code point for that cipher.
+    /// Creates a TLS cipher from its RFC code point.
     public init(rawValue: UInt16) {
         self.rawValue = rawValue
     }
 
-    /// Construct a ``NIOTLSCipher`` from the RFC code point for that cipher.
+    /// Creates a TLS cipher from its unlabeled RFC code point.
     public init(_ rawValue: RawValue) {
         self.rawValue = rawValue
     }
@@ -137,14 +142,14 @@ public struct NIOTLSCipher: RawRepresentable, Hashable, Sendable {
     }
 }
 
-/// Available curves to use for TLS.
+/// Available elliptic and post-quantum curves for TLS key exchange.
 public struct NIOTLSCurve: RawRepresentable, Hashable, Sendable {
-    /// Construct a ``NIOTLSCurve`` from the RFC code point for that curve.
+    /// Creates a TLS curve from its RFC code point.
     public init(rawValue: UInt16) {
         self.rawValue = rawValue
     }
 
-    /// Construct a ``NIOTLSCurve`` from the RFC code point for that curve.
+    /// Creates a TLS curve from its unlabeled RFC code point.
     public init(_ rawValue: RawValue) {
         self.rawValue = rawValue
     }
@@ -170,8 +175,10 @@ public enum NIOSSLSerializationFormats: Sendable {
 /// Certificate verification modes.
 public enum CertificateVerification: Sendable {
     public struct NoneOptions: Sendable, Equatable, Hashable {
-        /// While the peer does not have to give you certificates,
-        /// they can optionally be verified if the peer offers them.
+        /// A Boolean value that indicates whether to validate certificates if the peer presents them.
+        ///
+        /// The peer doesn't have to present certificates, but when this property is `true`, any
+        /// certificates the peer offers must pass validation.
         public var validatePresentedCertificates: Bool
 
         fileprivate init() {
@@ -183,19 +190,18 @@ public enum CertificateVerification: Sendable {
     /// Usable through ``none`` and ``optionalVerification``.
     case none(NoneOptions)
 
-    /// Certificates will be validated against the trust store, but will not
-    /// be checked to see if they are valid for the given hostname.
+    /// Validates certificates against the trust store without checking the hostname.
     case noHostnameVerification
 
-    /// Certificates will be validated against the trust store and checked
-    /// against the hostname of the service we are contacting.
+    /// Validates certificates against the trust store and verifies the remote service's hostname.
     case fullVerification
 }
 
 extension CertificateVerification {
-    /// Certificates will be validated if they are presented by the peer, i.e., if the peer presents
-    /// certificates they must pass validation. However, if the peer does not present certificates,
-    /// the connection will be accepted.
+    /// Validates certificates if the peer presents them, while accepting connections without certificates.
+    ///
+    /// If the peer presents certificates, they must pass validation. If the peer doesn't present
+    /// certificates, SwiftNIO SSL accepts the connection.
     public static var optionalVerification: CertificateVerification {
         var options = NoneOptions()
         options.validatePresentedCertificates = true
@@ -227,24 +233,24 @@ extension CertificateVerification {
     }
 }
 
-/// Support for TLS renegotiation.
+/// Support levels for TLS renegotiation.
 ///
-/// In general, renegotiation should not be enabled except in circumstances where it is absolutely necessary.
-/// Renegotiation is only supported in TLS 1.2 and earlier, and generally does not work very well. NIOSSL will
-/// disallow most uses of renegotiation: the only supported use-case is to perform post-connection authentication
-/// *as a client*. There is no way to initiate a TLS renegotiation in NIOSSL.
+/// Leave renegotiation disabled unless you strictly need it. Only TLS 1.2 and earlier support
+/// renegotiation, and SwiftNIO SSL disallows most uses. The only supported use case is
+/// post-connection authentication *as a client*; SwiftNIO SSL doesn't support initiating
+/// renegotiation.
 public enum NIORenegotiationSupport: Sendable {
-    /// No support for TLS renegotiation. The default and recommended setting.
+    /// Disallows TLS renegotiation. This is the default and recommended setting.
     case none
 
-    /// Allow renegotiation exactly once. If you must use renegotiation, use this setting.
+    /// Allows renegotiation once. Use this setting if you must support renegotiation.
     case once
 
-    /// Allow repeated renegotiation. To be avoided.
+    /// Allows repeated renegotiation. Avoid this setting when possible.
     case always
 }
 
-/// Signature algorithms. The values are defined as in TLS 1.3
+/// Signature algorithms defined in TLS 1.3.
 public struct SignatureAlgorithm: RawRepresentable, Hashable, Sendable {
 
     public typealias RawValue = UInt16
@@ -312,25 +318,32 @@ internal func decodeALPNIdentifier(identifier: [UInt8]) -> String {
     String(decoding: identifier[1..<identifier.count], as: Unicode.ASCII.self)
 }
 
-/// Manages configuration of TLS for SwiftNIO programs.
+/// Configuration for TLS connections in SwiftNIO programs.
 public struct TLSConfiguration {
     /// A default TLS configuration for client use.
     public static let clientDefault = TLSConfiguration.makeClientConfiguration()
 
-    /// The minimum TLS version to allow in negotiation. Defaults to ``TLSVersion/tlsv1``.
+    /// The minimum TLS version allowed during negotiation.
+    ///
+    /// Defaults to ``TLSVersion/tlsv1``.
     public var minimumTLSVersion: TLSVersion
 
-    /// The maximum TLS version to allow in negotiation. If `nil`, there is no upper limit. Defaults to `nil`.
+    /// The maximum TLS version allowed during negotiation, or nil for no upper limit.
+    ///
+    /// Defaults to `nil`.
     public var maximumTLSVersion: TLSVersion?
 
-    /// The pre-TLS1.3 cipher suites supported by this handler. This uses the OpenSSL cipher string format.
-    /// TLS 1.3 cipher suites cannot be configured.
+    /// The pre-TLS 1.3 cipher suites supported by this configuration, in OpenSSL cipher string format.
+    ///
+    /// You can't configure TLS 1.3 cipher suites.
     public var cipherSuites: String = defaultCipherSuites
 
-    /// TLS curves supported by this handler. Passing `nil` means that a built-in set of curves will be used.
+    /// The TLS curves supported by this configuration, or nil to use the built-in default set.
     public var curves: [NIOTLSCurve]?
 
-    /// Public property used to set the internal ``cipherSuites`` from ``NIOTLSCipher``.
+    /// The pre-TLS 1.3 cipher suites represented as typed cipher values.
+    ///
+    /// Sets the underlying ``cipherSuites`` string from ``NIOTLSCipher`` values.
     public var cipherSuiteValues: [NIOTLSCipher] {
         get {
             guard let sslContext = try? NIOSSLContext(configuration: self) else {
@@ -344,36 +357,34 @@ public struct TLSConfiguration {
         }
     }
 
-    /// Allowed algorithms to verify signatures. Passing `nil` means that a built-in set of algorithms will be used.
+    /// Allowed signature algorithms for verification, or nil to use the built-in default set.
     public var verifySignatureAlgorithms: [SignatureAlgorithm]?
 
-    /// Allowed algorithms to sign signatures. Passing `nil` means that a built-in set of algorithms will be used.
+    /// Allowed signature algorithms for signing, or nil to use the built-in default set.
     public var signingSignatureAlgorithms: [SignatureAlgorithm]?
 
-    /// Whether to verify remote certificates.
+    /// The verification mode applied to remote certificates.
     public var certificateVerification: CertificateVerification
 
-    /// The trust roots to use to validate certificates. This only needs to be provided if you intend to validate
-    /// certificates.
+    /// The trust roots used to validate certificates.
     ///
-    /// - NOTE: If certificate validation is enabled and ``trustRoots`` is `nil` then the system default root of
-    /// trust is used (as if ``trustRoots`` had been explicitly set to ``NIOSSLTrustRoots/default``).
+    /// Provide this property only when validating certificates.
     ///
-    /// - NOTE: If a directory path is used here to load a directory of certificates into a configuration, then the
-    ///         certificates in this directory must be formatted by `c_rehash` to create the rehash file format of `HHHHHHHH.D` with a symlink.
+    /// When certificate validation is enabled and ``trustRoots`` is `nil`, SwiftNIO SSL uses the
+    /// system default root of trust (equivalent to ``NIOSSLTrustRoots/default``). If you pass a
+    /// directory path, format the directory with `c_rehash` (`HHHHHHHH.D` symlinks).
     ///
-    /// - NOTE: The choice of trust roots affects which certificate validation backend is used. See <doc:trust-roots-behavior>
-    ///         for detailed information about platform-specific behavior differences.
+    /// > Note: Your choice of trust roots determines which certificate validation backend runs.
+    /// > See <doc:trust-roots-behavior> for platform-specific behavior.
     public var trustRoots: NIOSSLTrustRoots?
 
-    /// Additional trust roots to use to validate certificates, used in addition to ``trustRoots``.
+    /// Additional trust roots used alongside the primary trust roots for certificate validation.
     ///
-    /// - NOTE: The combination of ``trustRoots`` and ``additionalTrustRoots`` affects which certificate validation
-    ///         backend is used on Apple platforms. See <doc:trust-roots-behavior> for detailed information about
-    ///         platform-specific behavior differences.
+    /// > Note: Combining ``trustRoots`` and ``additionalTrustRoots`` affects which certificate
+    /// > validation backend runs on Apple platforms. See <doc:trust-roots-behavior> for details.
     public var additionalTrustRoots: [NIOSSLAdditionalTrustRoots]
 
-    /// The certificates to offer during negotiation. If not present, no certificates will be offered.
+    /// The certificates to offer during negotiation; empty to offer no certificates.
     public var certificateChain: [NIOSSLCertificateSource]
 
     /// The private key associated with the leaf certificate.
@@ -382,7 +393,7 @@ public struct TLSConfiguration {
     internal var _pskClientIdentityProvider: _NIOPSKClientIdentityProvider?
     internal var _pskServerIdentityProvider: _NIOPSKServerIdentityProvider?
 
-    /// PSK Client Callback to get the key based on hint and identity.
+    /// A pre-shared key client callback that looks up a key from a hint and identity.
     @available(*, deprecated, message: "Deprecated in favor of pskClientProvider which can handle optional hint")
     public var pskClientCallback: NIOPSKClientIdentityCallback? {
         get {
@@ -396,7 +407,7 @@ public struct TLSConfiguration {
         }
     }
 
-    /// SSL Context Callback to provide dynamic context based on server name
+    /// A callback that supplies a dynamic SSL context override based on the server name.
     public var sslContextCallback: NIOSSLContextCallback? = nil
 
     @available(*, deprecated, message: "Deprecated in favor of pskServerProvider which can handle optional hint")
@@ -412,7 +423,7 @@ public struct TLSConfiguration {
         }
     }
 
-    /// PSK Client Callback to get the key based on an optional hint and identity.
+    /// A pre-shared key client provider that looks up a key from an optional hint and identity.
     public var pskClientProvider: NIOPSKClientIdentityProvider? {
         get {
             if case .provider(let callback) = self._pskClientIdentityProvider {
@@ -425,7 +436,7 @@ public struct TLSConfiguration {
         }
     }
 
-    /// PSK Server Callback to get the key based on an optional hint and identity.
+    /// A pre-shared key server provider that looks up a key from an optional hint and identity.
     public var pskServerProvider: NIOPSKServerIdentityProvider? {
         get {
             if case .provider(let callback) = self._pskServerIdentityProvider {
@@ -438,7 +449,7 @@ public struct TLSConfiguration {
         }
     }
 
-    /// Optional PSK hint to be used during SSLContext create.
+    /// An optional pre-shared key hint used when creating the SSL context.
     public var pskHint: String? = nil
 
     /// The callback a client uses to choose the TLS 1.3 external pre-shared keys to offer to a server.
@@ -478,10 +489,10 @@ public struct TLSConfiguration {
     /// Defaults to ``NIOTLS13PreSharedKeyPolicy/preSharedKeyOnly``.
     public var tls13PreSharedKeyPolicy: NIOTLS13PreSharedKeyPolicy = .preSharedKeyOnly
 
-    /// The application protocols to use in the connection. Should be an ordered list of ASCII
-    /// strings representing the ALPN identifiers of the protocols to negotiate. For clients,
-    /// the protocols will be offered in the order given. For servers, the protocols will be matched
-    /// against the client's offered protocols in order.
+    /// An ordered list of ASCII ALPN identifiers to negotiate for the connection.
+    ///
+    /// Clients offer these protocols in the order specified. Servers match them in order against
+    /// the client's offered protocols.
     public var applicationProtocols: [String] {
         get {
             self.encodedApplicationProtocols.map(decodeALPNIdentifier)
@@ -493,18 +504,20 @@ public struct TLSConfiguration {
 
     internal var encodedApplicationProtocols: [[UInt8]]
 
-    /// The amount of time to wait after initiating a shutdown before performing an unclean
-    /// shutdown. Defaults to 5 seconds.
+    /// The duration to wait after starting an orderly shutdown before performing an unclean shutdown.
+    ///
+    /// Defaults to 5 seconds.
     public var shutdownTimeout: TimeAmount
 
-    /// A callback that can be used to implement `SSLKEYLOGFILE` support.
+    /// A callback for logging TLS session keys in `SSLKEYLOGFILE` format.
     public var keyLogCallback: NIOSSLKeyLogCallback?
 
-    /// Whether renegotiation is supported.
+    /// The TLS renegotiation support mode for this configuration.
     public var renegotiationSupport: NIORenegotiationSupport
 
-    /// Send the CA names derived from the ``trustRoots`` for client authentication.
-    /// This instructs the client which identities can be used by evaluating what CA the identity certificate was issued from.
+    /// A Boolean value that indicates whether the server sends CA names derived from trust roots for client authentication.
+    ///
+    /// Tells the client which CA-issued identity certificates the server accepts.
     public var sendCANameList: Bool
 
     private init(
@@ -626,11 +639,13 @@ private struct ClosureBits: Hashable {
 }
 
 extension TLSConfiguration {
-    /// Returns a best effort result of whether two ``TLSConfiguration`` objects are equal.
+    /// Returns a Boolean value that indicates whether two TLS configurations appear equal on a best-effort basis.
     ///
-    /// The "best effort" stems from the fact that we are checking the pointer to the ``keyLogCallback`` closure.
+    /// This comparison is “best effort” because it compares closure pointer bytes for
+    /// ``keyLogCallback`` and other callbacks.
     ///
-    /// - warning: You should probably not use this function. This function can return false-negatives, but not false-positives.
+    /// > Warning: Avoid using this method when exact equality is required; it can return false
+    /// > negatives (though not false positives).
     public func bestEffortEquals(_ comparing: TLSConfiguration) -> Bool {
         let isKeyLoggerCallbacksEqual = ClosureBits(self.keyLogCallback) == ClosureBits(comparing.keyLogCallback)
         let isPSKClientProviderEqual = withUnsafeBytes(of: self._pskClientIdentityProvider) { pskClientProvider1 in
@@ -666,11 +681,13 @@ extension TLSConfiguration {
             && self.tls13PreSharedKeyPolicy == comparing.tls13PreSharedKeyPolicy
     }
 
-    /// Returns a best effort hash of this TLS configuration.
+    /// Hashes this TLS configuration on a best-effort basis into the specified hasher.
     ///
-    /// The "best effort" stems from the fact that we are hashing the pointer bytes of the ``keyLogCallback`` closure.
+    /// This hash is “best effort” because it hashes closure pointer bytes for ``keyLogCallback``
+    /// and other callbacks.
     ///
-    /// - warning: You should probably not use this function. This function can return false-negatives, but not false-positives.
+    /// > Warning: Avoid using this method when exact hashing is required; equivalent callbacks can
+    /// > hash to different values.
     public func bestEffortHash(into hasher: inout Hasher) {
         hasher.combine(minimumTLSVersion)
         hasher.combine(maximumTLSVersion)
@@ -701,12 +718,12 @@ extension TLSConfiguration {
         hasher.combine(self.tls13PreSharedKeyPolicy)
     }
 
-    /// Creates a TLS configuration for use with client-side contexts.
+    /// Creates a TLS configuration for client-side contexts.
     ///
-    /// This provides sensible defaults, and can be used without customisation. For server-side
-    /// contexts, you should use ``TLSConfiguration/makeServerConfiguration(certificateChain:privateKey:)`` instead.
+    /// Provides sensible defaults that you can use without customization. For server-side contexts,
+    /// use ``TLSConfiguration/makeServerConfiguration(certificateChain:privateKey:)`` instead.
     ///
-    /// For customising fields, modify the returned TLSConfiguration object.
+    /// To customize fields, modify properties on the returned ``TLSConfiguration``.
     public static func makeClientConfiguration() -> TLSConfiguration {
         TLSConfiguration(
             cipherSuites: defaultCipherSuites,
@@ -731,12 +748,13 @@ extension TLSConfiguration {
         )
     }
 
-    /// Create a TLS configuration for use with server-side contexts.
+    /// Creates a TLS configuration for server-side contexts.
     ///
-    /// This provides sensible defaults while requiring that you provide any data that is necessary
-    /// for server-side function. For client use, try ``TLSConfiguration/makeClientConfiguration()`` instead.
+    /// Provides sensible defaults while requiring the certificate chain and private key needed for
+    /// server operation. For client use, call ``TLSConfiguration/makeClientConfiguration()``
+    /// instead.
     ///
-    /// For customising fields, modify the returned TLSConfiguration object.
+    /// To customize fields, modify properties on the returned ``TLSConfiguration``.
     public static func makeServerConfiguration(
         certificateChain: [NIOSSLCertificateSource],
         privateKey: NIOSSLPrivateKeySource
@@ -763,12 +781,12 @@ extension TLSConfiguration {
         )
     }
 
-    /// Create a TLS configuration for use with server-side or client-side contexts that uses Pre-Shared Keys for TLS 1.2 and below.
+    /// Creates a TLS configuration using pre-shared keys for TLS 1.2 and earlier.
     ///
-    /// This provides sensible defaults while requiring that you provide any data that is necessary
-    /// for server-side or client-side functionality.  This configuration uses Pre-Shared Keys instead of certificates.
+    /// Provides sensible defaults for client-side or server-side contexts that authenticate with
+    /// pre-shared keys instead of certificates.
     ///
-    /// For customising fields, modify the returned TLSConfiguration object.
+    /// To customize fields, modify properties on the returned ``TLSConfiguration``.
     public static func makePreSharedKeyConfiguration() -> TLSConfiguration {
 
         TLSConfiguration(
@@ -829,20 +847,19 @@ extension TLSConfiguration {
         return configuration
     }
 
-    /// Create a TLS configuration for use with server-side contexts that expect to validate a client
-    /// certificate (often called mTLS).
+    /// Creates a server-side TLS configuration with mutual TLS (mTLS) client certificate validation.
     ///
-    /// This provides sensible defaults while requiring that you provide any data that is necessary
-    /// for server-side function. For servers that don't need mTLS, try
+    /// Provides sensible defaults for server contexts that validate client certificates. For
+    /// servers that don't need mTLS, use
     /// ``TLSConfiguration/makeServerConfiguration(certificateChain:privateKey:)`` instead.
     ///
-    /// This configuration is very similar to ``TLSConfiguration/makeServerConfiguration(certificateChain:privateKey:)`` but
-    /// adds a `trustRoots` requirement. These roots will be used to validate the certificate
-    /// presented by the peer. It also sets the ``certificateVerification`` field to
-    /// ``CertificateVerification/noHostnameVerification``, which enables verification but disables
-    /// any hostname checking, which cannot succeed in a server context.
+    /// Similar to ``TLSConfiguration/makeServerConfiguration(certificateChain:privateKey:)``, this
+    /// method requires `trustRoots` to validate peer certificates and sets
+    /// ``certificateVerification`` to ``CertificateVerification/noHostnameVerification``, which
+    /// enables verification without hostname checking (since hostname checks can't succeed on the
+    /// server side).
     ///
-    /// For customising fields, modify the returned TLSConfiguration object.
+    /// To customize fields, modify properties on the returned ``TLSConfiguration``.
     public static func makeServerConfigurationWithMTLS(
         certificateChain: [NIOSSLCertificateSource],
         privateKey: NIOSSLPrivateKeySource,
@@ -1211,19 +1228,12 @@ extension TLSConfiguration {
 }
 
 extension TLSConfiguration {
-    /// Provides the resolved signature algorithms for signing, if any.
+    /// The resolved signature algorithms for signing, or nil if no overrides apply.
     ///
-    /// Users can override the signature algorithms in two ways. Firstly, they can provide a
-    /// value for the `signingSignatureAlgorithms` field in the `TLSConfiguration` structure.
-    /// This acts as an artificial limiter, preventing certain algorithms from being used even
-    /// though a key might nominally support them.
-    ///
-    /// Secondly, users can provide a custom key. This custom key is only capable of using
-    /// certain signing algorithms.
-    ///
-    /// This property resolves these two into a single unified set by diffing them together.
-    /// If there is no override (i.e. a native key and no override of the
-    /// `signingSignatureAlgorithms` field then this returns `nil`.
+    /// You can restrict signing algorithms either by setting `signingSignatureAlgorithms` on
+    /// ``TLSConfiguration`` or by supplying a custom private key that supports a subset of
+    /// algorithms. This property intersects those constraints and returns `nil` when neither
+    /// overrides the default (that is, a native key with no `signingSignatureAlgorithms` set).
     internal var resolvedSigningSignatureAlgorithms: [SignatureAlgorithm]? {
         switch (self.signingSignatureAlgorithms, self.privateKey?.customSigningAlgorithms) {
         case (.none, .none):

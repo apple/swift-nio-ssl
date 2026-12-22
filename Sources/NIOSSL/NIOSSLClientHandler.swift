@@ -53,16 +53,17 @@ extension String {
     }
 }
 
-/// A channel handler that wraps a channel in TLS using NIOSSL.
-/// This handler can be used in channels that are acting as the client
-/// in the TLS dialog. For server connections, use the ``NIOSSLServerHandler``.
+/// A channel handler that wraps a client channel in TLS using SwiftNIO SSL.
+///
+/// Use this handler for channels acting as the client in a TLS connection. For server connections,
+/// use ``NIOSSLServerHandler``.
 public final class NIOSSLClientHandler: NIOSSLHandler {
-    /// Construct a new ``NIOSSLClientHandler`` with the given `context` and a specific `serverHostname`.
+    /// Creates a client TLS handler with the specified SSL context and server hostname.
     ///
-    /// - parameters:
-    ///     - context: The ``NIOSSLContext`` to use on this connection.
-    ///     - serverHostname: The hostname of the server we're trying to connect to, if known. This will be used in the SNI extension,
-    ///         and used to validate the server certificate.
+    /// - Parameters:
+    ///   - context: The ``NIOSSLContext`` to use on this connection.
+    ///   - serverHostname: The hostname of the server to connect to, if known. Used in the SNI
+    ///     extension and to validate the server certificate.
     public convenience init(context: NIOSSLContext, serverHostname: String?) throws {
         try self.init(
             context: context,
@@ -109,20 +110,19 @@ public final class NIOSSLClientHandler: NIOSSLHandler {
         )
     }
 
-    /// Construct a new ``NIOSSLClientHandler`` with the given `context` and a specific `serverHostname`.
+    /// Creates a client TLS handler with a custom certificate verification callback.
     ///
-    /// - parameters:
-    ///     - context: The ``NIOSSLContext`` to use on this connection.
-    ///     - serverHostname: The hostname of the server we're trying to connect to, if known. This will be used in the SNI extension,
-    ///         and used to validate the server certificate.
-    ///     - customVerificationCallback: A callback to use that will override NIOSSL's normal verification logic.
+    /// - Parameters:
+    ///   - context: The ``NIOSSLContext`` to use on this connection.
+    ///   - serverHostname: The hostname of the server to connect to, if known. Used in the SNI
+    ///     extension and to validate the server certificate.
+    ///   - customVerificationCallback: A callback that overrides NIOSSL's default verification
+    ///     logic. NIOSSL passes the peer's raw, unprocessed certificates to this callback. NIOSSL
+    ///     doesn't call this callback if the ``TLSConfiguration`` used to create `context` sets
+    ///     ``TLSConfiguration/certificateVerification`` to ``CertificateVerification/none``.
     ///
-    ///         If set, this callback is provided the certificates presented by the peer. NIOSSL will not have pre-processed them. The callback will not be used if the
-    ///         ``TLSConfiguration`` that was used to construct the ``NIOSSLContext`` has ``TLSConfiguration/certificateVerification`` set to ``CertificateVerification/none``.
-    ///
-    /// - Note: Use ``init(context:serverHostname:customVerificationCallbackWithMetadata:)`` to provide a custom
-    ///   verification callback where the peer's *validated* certificate chain can be returned. This data can then be
-    ///   accessed from the handler.
+    /// > Note: Use ``init(context:serverHostname:customVerificationCallbackWithMetadata:)`` to
+    /// > return the peer's *validated* certificate chain so you can inspect it later on the handler.
     public convenience init(
         context: NIOSSLContext,
         serverHostname: String?,
@@ -136,23 +136,22 @@ public final class NIOSSLClientHandler: NIOSSLHandler {
         )
     }
 
-    /// Construct a new ``NIOSSLClientHandler`` with the given `context` and a specific `serverHostname`.
+    /// Creates a client TLS handler with a custom verification callback that returns validated chain metadata.
     ///
-    /// - parameters:
-    ///     - context: The ``NIOSSLContext`` to use on this connection.
-    ///     - serverHostname: The hostname of the server we're trying to connect to, if known. This will be used in the SNI extension,
-    ///         and used to validate the server certificate.
-    ///     - customVerificationCallbackWithMetadata: A callback to use that will override NIOSSL's normal verification
-    ///         logic. If validation is successful, the peer's validated certificate chain can be returned, and later
-    ///         accessed via ``NIOSSLHandler/peerValidatedCertificateChain``. The callback will not be used if the
-    ///         ``TLSConfiguration`` that was used to construct the ``NIOSSLContext`` has
-    ///         ``TLSConfiguration/certificateVerification`` set to ``CertificateVerification/none``.
+    /// - Parameters:
+    ///   - context: The ``NIOSSLContext`` to use on this connection.
+    ///   - serverHostname: The hostname of the server to connect to, if known. Used in the SNI
+    ///     extension and to validate the server certificate.
+    ///   - customVerificationCallbackWithMetadata: A callback that overrides NIOSSL's default
+    ///     verification logic. When validation succeeds, return the peer's validated certificate
+    ///     chain so callers can access it through ``NIOSSLHandler/peerValidatedCertificateChain``.
+    ///     NIOSSL doesn't call this callback if the ``TLSConfiguration`` used to create `context`
+    ///     sets ``TLSConfiguration/certificateVerification`` to ``CertificateVerification/none``.
     ///
-    ///       - This callback is provided the certificates presented by the peer. NIOSSL will not have pre-processed
-    ///       them. Therefore, a validated chain must be derived *within* this callback (potentially involving fetching
-    ///       additional intermediate certificates). The *validated* certificate chain returned in the promise result
-    ///       **must** be a verified path to a trusted root. Importantly, the certificates presented by the peer should
-    ///       not be assumed to be valid.
+    ///     NIOSSL passes the peer's raw, unprocessed certificates to this callback, so derive a
+    ///     validated chain *within* the callback (fetching any needed intermediate certificates).
+    ///     The validated chain you return **must** form a verified path to a trusted root; don't
+    ///     assume the peer's presented certificates are valid.
     public convenience init(
         context: NIOSSLContext,
         serverHostname: String?,
@@ -168,21 +167,20 @@ public final class NIOSSLClientHandler: NIOSSLHandler {
         )
     }
 
-    /// Construct a new ``NIOSSLClientHandler`` with the given `context` and a specific `serverHostname`.
+    /// Creates a client TLS handler with handler configuration and an optional custom verification callback.
     ///
-    /// - parameters:
-    ///     - context: The ``NIOSSLContext`` to use on this connection.
-    ///     - serverHostname: The hostname of the server we're trying to connect to, if known. This will be used in the SNI extension,
-    ///         and used to validate the server certificate.
-    ///     - customVerificationCallback: A callback to use that will override NIOSSL's normal verification logic.
+    /// - Parameters:
+    ///   - context: The ``NIOSSLContext`` to use on this connection.
+    ///   - serverHostname: The hostname of the server to connect to, if known. Used in the SNI
+    ///     extension and to validate the server certificate.
+    ///   - customVerificationCallback: A callback that overrides NIOSSL's default verification
+    ///     logic. NIOSSL passes the peer's raw, unprocessed certificates to this callback. NIOSSL
+    ///     doesn't call this callback if the ``TLSConfiguration`` used to create `context` sets
+    ///     ``TLSConfiguration/certificateVerification`` to ``CertificateVerification/none``.
+    ///   - configuration: Configuration for this handler.
     ///
-    ///         If set, this callback is provided the certificates presented by the peer. NIOSSL will not have pre-processed them. The callback will not be used if the
-    ///         ``TLSConfiguration`` that was used to construct the ``NIOSSLContext`` has ``TLSConfiguration/certificateVerification`` set to ``CertificateVerification/none``.
-    ///     - configuration: Configuration for this handler.
-    ///
-    /// - Note: Use ``init(context:serverHostname:configuration:customVerificationCallbackWithMetadata:)`` to provide a
-    ///   custom verification callback where the peer's *validated* certificate chain can be returned. This data can
-    ///   then be accessed from the handler.
+    /// > Note: Use ``init(context:serverHostname:configuration:customVerificationCallbackWithMetadata:)``
+    /// > to return the peer's *validated* certificate chain so you can inspect it later on the handler.
     public convenience init(
         context: NIOSSLContext,
         serverHostname: String?,
@@ -198,24 +196,23 @@ public final class NIOSSLClientHandler: NIOSSLHandler {
         )
     }
 
-    /// Construct a new ``NIOSSLClientHandler`` with the given `context` and a specific `serverHostname`.
+    /// Creates a client TLS handler with handler configuration and a custom verification callback returning metadata.
     ///
-    /// - parameters:
-    ///     - context: The ``NIOSSLContext`` to use on this connection.
-    ///     - serverHostname: The hostname of the server we're trying to connect to, if known. This will be used in the SNI extension,
-    ///         and used to validate the server certificate.
-    ///     - configuration: Configuration for this handler.
-    ///     - customVerificationCallbackWithMetadata: A callback to use that will override NIOSSL's normal verification
-    ///         logic. If validation is successful, the peer's validated certificate chain can be returned, and later
-    ///         accessed via ``NIOSSLHandler/peerValidatedCertificateChain``. The callback will not be used if the
-    ///         ``TLSConfiguration`` that was used to construct the ``NIOSSLContext`` has
-    ///         ``TLSConfiguration/certificateVerification`` set to ``CertificateVerification/none``.
+    /// - Parameters:
+    ///   - context: The ``NIOSSLContext`` to use on this connection.
+    ///   - serverHostname: The hostname of the server to connect to, if known. Used in the SNI
+    ///     extension and to validate the server certificate.
+    ///   - configuration: Configuration for this handler.
+    ///   - customVerificationCallbackWithMetadata: A callback that overrides NIOSSL's default
+    ///     verification logic. When validation succeeds, return the peer's validated certificate
+    ///     chain so callers can access it through ``NIOSSLHandler/peerValidatedCertificateChain``.
+    ///     NIOSSL doesn't call this callback if the ``TLSConfiguration`` used to create `context`
+    ///     sets ``TLSConfiguration/certificateVerification`` to ``CertificateVerification/none``.
     ///
-    ///       - This callback is provided the certificates presented by the peer. NIOSSL will not have pre-processed
-    ///       them. Therefore, a validated chain must be derived *within* this callback (potentially involving fetching
-    ///       additional intermediate certificates). The *validated* certificate chain returned in the promise result
-    ///       **must** be a verified path to a trusted root. Importantly, the certificates presented by the peer should
-    ///       not be assumed to be valid.
+    ///     NIOSSL passes the peer's raw, unprocessed certificates to this callback, so derive a
+    ///     validated chain *within* the callback (fetching any needed intermediate certificates).
+    ///     The validated chain you return **must** form a verified path to a trusted root; don't
+    ///     assume the peer's presented certificates are valid.
     public convenience init(
         context: NIOSSLContext,
         serverHostname: String?,
@@ -233,7 +230,9 @@ public final class NIOSSLClientHandler: NIOSSLHandler {
         )
     }
 
-    /// - warning: This API is not guaranteed to be stable and is likely to be changed without further notice, hence the underscore prefix.
+    /// Creates a client TLS handler with an additional peer certificate verification callback.
+    ///
+    /// > Warning: This underscored API isn't stable and can change without notice.
     public static func _makeSSLClientHandler(
         context: NIOSSLContext,
         serverHostname: String?,

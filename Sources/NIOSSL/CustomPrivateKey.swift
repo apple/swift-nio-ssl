@@ -15,63 +15,55 @@
 @_implementationOnly import CNIOBoringSSL
 import NIOCore
 
-/// ``NIOSSLCustomPrivateKey`` defines the interface of a custom, non-BoringSSL private key.
+/// An interface for custom, non-BoringSSL private keys.
 ///
-/// In a number of circumstances it is advantageous to store a TLS private key in some form of high-security storage,
-/// such as a smart card. In these cases it is not possible to represent the TLS private key directly as a sequence
-/// of bytes that BoringSSL will understand.
+/// Use ``NIOSSLCustomPrivateKey`` when a TLS private key lives in hardware or high-security
+/// storage (such as a smart card) and can't be represented directly as raw bytes for BoringSSL.
 ///
-/// This protocol allows a type to implement callbacks that perform the specific operation required by the TLS handshake.
-/// Implementers are required to specify what signature algorithms they support, and then must implement **only one** of
-/// the ``NIOSSLCustomPrivateKey/sign(channel:algorithm:data:)`` and ``NIOSSLCustomPrivateKey/decrypt(channel:data:)``
-/// functions. For elliptic curve keys, implementers should implement ``NIOSSLCustomPrivateKey/sign(channel:algorithm:data:)``.
-/// For RSA keys, implementers should implement ``NIOSSLCustomPrivateKey/sign(channel:algorithm:data:)`` and, if supporting
-/// RSA key exchange in TLS versions before 1.3, you should also implement ``NIOSSLCustomPrivateKey/decrypt(channel:data:)``.
+/// Conforming types declare their supported ``signatureAlgorithms`` and implement the handshake
+/// operations they need:
+/// - For elliptic curve keys, implement ``NIOSSLCustomPrivateKey/sign(channel:algorithm:data:)``.
+/// - For RSA keys, implement ``NIOSSLCustomPrivateKey/sign(channel:algorithm:data:)``, and also
+///   implement ``NIOSSLCustomPrivateKey/decrypt(channel:data:)`` if supporting RSA key exchange in
+///   TLS versions earlier than 1.3.
 ///
-/// If the same ``NIOSSLCustomPrivateKey`` implementation is used by multiple channels at once, then no synchronization
-/// is imposed by SwiftNIO. The calls to the protocol requirements will be made on event loop threads, so if further
-/// synchronization is required it is up to the implementer to provide it. Note that it is unacceptable to block in
-/// these functions, and so potentially blocking operations must delegate to another thread.
+/// When multiple channels share one ``NIOSSLCustomPrivateKey`` instance, SwiftNIO imposes no
+/// synchronization; calls arrive on event loop threads, so add synchronization if needed. Never
+/// block in these methods --- offload blocking operations to another thread.
 public protocol NIOSSLCustomPrivateKey: _NIOPreconcurrencySendable {
     /// The signature algorithms supported by this key.
     var signatureAlgorithms: [SignatureAlgorithm] { get }
 
-    /// The DER bytes for this private key.
+    /// The DER-encoded bytes for this private key.
     ///
-    /// Custom key implementations should return an appropriate value, but by default, an empty array will be returned.
+    /// Defaults to an empty array.
     var derBytes: [UInt8] { get }
 
-    /// Called to perform a signing operation.
+    /// Signs unhashed handshake data using the specified signature algorithm.
     ///
-    /// The data being passed to the call has not been hashed, and it is the responsibility of the implementer
-    /// to ensure that the data _is_ hashed before use. `algorithm` will control what hash algorithm should be used.
-    /// This call will always execute on `channel.eventLoop`.
+    /// The `data` buffer isn't pre-hashed; your implementation must hash `data` according to
+    /// `algorithm` before signing. SwiftNIO SSL always invokes this method on `channel.eventLoop`.
+    /// Implement this method for both elliptic curve and RSA keys.
     ///
-    /// This function should be implemented by both EC and RSA keys.
-    ///
-    /// - parameters:
-    ///     - channel: The `Channel` representing the connection for which we are performing the signing operation.
-    ///     - algorithm: The ``SignatureAlgorithm`` that should be used to generate the signature.
-    ///     - data: The data to be signed.
-    /// - returns: An `EventLoopFuture` that will be fulfilled with a `ByteBuffer` containing the signature bytes, if
-    ///     the signing operation completes, or that will be failed with a relevant `Error` if the signature could not
-    ///     be produced.
+    /// - Parameters:
+    ///   - channel: The `Channel` representing the connection for which the signature is generated.
+    ///   - algorithm: The ``SignatureAlgorithm`` to use.
+    ///   - data: The unhashed data to sign.
+    /// - Returns: An `EventLoopFuture` fulfilled with a `ByteBuffer` containing the signature bytes,
+    ///   or failed with an error if signing fails.
     func sign(channel: Channel, algorithm: SignatureAlgorithm, data: ByteBuffer) -> EventLoopFuture<ByteBuffer>
 
-    /// Called to perform a decryption operation.
+    /// Decrypts raw RSA data without padding during RSA key exchange.
     ///
-    /// The data being passed to the call should be decrypted using _raw_ RSA public key decryption, without padding.
-    /// This call will always execute on `channel.eventLoop`.
+    /// SwiftNIO SSL always invokes this method on `channel.eventLoop`. Implement this method only
+    /// for RSA keys supporting RSA key exchange in TLS versions earlier than 1.3; TLS 1.3 never
+    /// calls it.
     ///
-    /// This function should only be implemented for RSA keys, and then only if you support RSA key exchange. If you
-    /// are only using TLS 1.3 and later, this function is entirely unnecessary and it will never be called.
-    ///
-    /// - parameters:
-    ///     - channel: The `Channel` representing the connection for which we are performing the decryption operation.
-    ///     - data: The data to be decrypted.
-    /// - returns: An `EventLoopFuture` that will be fulfilled with a `ByteBuffer` containing the decrypted bytes, if
-    ///     the decryption operation completes, or that will be failed with a relevant `Error` if the decrypted bytes
-    ///     could not be produced.
+    /// - Parameters:
+    ///   - channel: The `Channel` representing the connection for which decryption runs.
+    ///   - data: The data to decrypt.
+    /// - Returns: An `EventLoopFuture` fulfilled with a `ByteBuffer` containing the decrypted bytes,
+    ///   or failed with an error if decryption fails.
     func decrypt(channel: Channel, data: ByteBuffer) -> EventLoopFuture<ByteBuffer>
 }
 

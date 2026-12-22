@@ -14,7 +14,7 @@
 
 @_implementationOnly import CNIOBoringSSL
 
-/// Defines the type of X509 name
+/// The attribute type of an X.509 certificate name component.
 public struct SSLCertificateNameType: Equatable, Hashable, Sendable {
     internal var nid: Int32
     public static let organization = SSLCertificateNameType(nid: NID_organizationName)
@@ -27,7 +27,7 @@ public struct SSLCertificateNameType: Equatable, Hashable, Sendable {
     public static let userId = SSLCertificateNameType(nid: NID_userId)
 }
 
-/// Contains the string value of a X509 name
+/// A single name component from an X.509 certificate.
 public struct SSLCertificateName: Equatable, Hashable, Sendable {
     public var value: String
     public var type: SSLCertificateNameType
@@ -77,8 +77,7 @@ extension NIOSSLCertificate {
         return names
     }
 
-    /// Return an array of SSLCertificateName enums containing the subject name of the
-    /// underlying X509 Certificate
+    /// The subject name components of the underlying X.509 certificate.
     public var subjectName: [SSLCertificateName] {
         guard let subjectName = X509_get_subject_name(self._ref) else {
             return []
@@ -88,8 +87,7 @@ extension NIOSSLCertificate {
 
     }
 
-    /// Return an array of SSLCertificateName enums containing the issuer name of the
-    /// underlying X509 Certificate
+    /// The issuer name components of the underlying X.509 certificate.
     public var issuerName: [SSLCertificateName] {
         guard let issuerName = X509_get_issuer_name(self._ref) else {
             return []

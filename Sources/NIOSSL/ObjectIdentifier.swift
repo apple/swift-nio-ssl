@@ -15,7 +15,7 @@
 @_implementationOnly import CNIOBoringSSL
 @_implementationOnly import CNIOBoringSSLShims
 
-/// A representation of an ASN.1 Object Identifier (OID)
+/// A representation of an ASN.1 object identifier (OID).
 public struct NIOSSLObjectIdentifier {
     private enum Storage {
         final class Deallocator {
@@ -41,9 +41,9 @@ public struct NIOSSLObjectIdentifier {
             self = .borrowed(reference: reference, owner: owner)
         }
 
-        /// All operations accessing `reference` need to be implemented while guaranteeing that we still have a reference to the memory owner.
-        /// Otherwise `reference` could already be freed. This would result in undefined behaviour as we access a dangling pointer.
-        /// This method guarantees that `reference` is valid during execution of `body`.
+        /// Runs `body` while keeping the memory owner alive so `reference` stays valid.
+        ///
+        /// Accessing `reference` after its owner is freed causes undefined behavior.
         internal func withReference<Result>(
             _ body: (OpaquePointer?) throws -> Result
         ) rethrows -> Result {
@@ -60,9 +60,9 @@ public struct NIOSSLObjectIdentifier {
 
     private let storage: Storage
 
-    /// Creates a Object Identifier (OID) from its textual dotted representation (e.g. `1.2.3`)
+    /// Creates an object identifier (OID) from its dotted decimal string representation.
     ///
-    /// - Parameter string: textual dotted representation of an OID
+    /// - Parameter string: The textual dotted representation of an OID, for example `1.2.3`.
     public init?(_ string: String) {
         let result = string.withCString { string in
             // If no_name (the last parameter of OBJ_txt2obj) is 0 then long names and
@@ -77,25 +77,31 @@ public struct NIOSSLObjectIdentifier {
         self.storage = .init(takeOwnershipOf: reference)
     }
 
-    /// Creates an Object Identifier (OID) from an OpenSSL reference.
+    /// Creates an object identifier (OID) taking ownership of an OpenSSL reference.
     ///
-    /// - Note: initialising an ``NIOSSLObjectIdentifier`` takes ownership of the reference and will free it after the reference count drops to zero
-    /// - Parameter reference: reference to a valid OpenSSL OID aka OBJ
+    /// > Note: Initializing an ``NIOSSLObjectIdentifier`` with this initializer takes ownership of
+    /// > `reference` and frees it when the reference count reaches zero.
+    ///
+    /// - Parameter reference: A valid OpenSSL OID (`ASN1_OBJECT`) reference.
     internal init(takingOwnershipOf reference: OpaquePointer!) {
         self.storage = .init(takeOwnershipOf: reference)
     }
 
-    /// Creates an Object Identifier (OID) from an OpenSSL reference.
-    /// - Note: initialising an ``NIOSSLObjectIdentifier`` with *this* constructor does **not** take ownership of the memory. Instead ``NIOSSLObjectIdentifier`` keeps a reference to the owning object which it will retain for the lifetime of itself.
-    /// - Parameters
-    ///   - reference: reference to a valid OpenSSL OID aka OBJ
-    ///   - owner: owner of the memory `reference` is pointing to which it will retain.
+    /// Creates an object identifier (OID) borrowing an OpenSSL reference owned by another object.
+    ///
+    /// > Note: This initializer doesn't take ownership of `reference`; instead, it retains `owner`
+    /// > for the lifetime of the ``NIOSSLObjectIdentifier``.
+    ///
+    /// - Parameters:
+    ///   - reference: A valid OpenSSL OID (`ASN1_OBJECT`) reference.
+    ///   - owner: The object owning the memory that `reference` points to.
     internal init(borrowing reference: OpaquePointer!, owner: AnyObject) {
         self.storage = .init(borrowing: reference, owner: owner)
     }
 
-    /// Creates a copy of an Object Identifier (OID) from an OpenSSL reference
-    /// - Parameter reference: reference to a valid OpenSSL OID aka OBJ
+    /// Creates a copy of an object identifier (OID) from an OpenSSL reference.
+    ///
+    /// - Parameter reference: A valid OpenSSL OID (`ASN1_OBJECT`) reference.
     internal init(copyOf reference: OpaquePointer!) {
         self.init(takingOwnershipOf: OBJ_dup(reference))
     }

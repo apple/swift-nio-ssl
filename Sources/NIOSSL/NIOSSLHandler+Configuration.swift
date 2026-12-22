@@ -12,23 +12,20 @@
 //
 //===----------------------------------------------------------------------===//
 extension NIOSSLHandler {
-    /// Configuration for a specific instance of ``NIOSSLHandler``, either client or server.
+    /// Configuration for an individual TLS handler instance, either client or server.
     ///
-    /// This type is distinct from ``TLSConfiguration`` because it does not contain settings that
-    /// apply to TLS itself. Instead, this configuration manages how the ``NIOSSLHandler`` itself
-    /// operates.
+    /// Unlike ``TLSConfiguration``, which configures TLS protocol settings, this type controls how
+    /// ``NIOSSLHandler`` operates.
     public struct Configuration: Hashable, Sendable {
-        /// The maximum number of bytes we'll preserve in the outbound buffer that ``NIOSSLHandler``
-        /// holds.
+        /// The maximum capacity, in bytes, to preserve in the handler's outbound buffer.
         ///
-        /// This buffer is not typically deallocated, as it is re-used throughout the lifetime of
-        /// the program. In cases where there are extremely large peak writes that are outliers in
-        /// the code, the buffer may remain excessively large.
+        /// ``NIOSSLHandler`` reuses its outbound buffer across the lifetime of the connection
+        /// rather than deallocating it. After an unusually large peak write, the buffer can remain
+        /// larger than needed.
         ///
-        /// Set this value to a lower value to avoid preserving too much memory. This will cause
-        /// ``NIOSSLHandler`` to reallocate memory more often, which can inhibit performance, so
-        /// avoid lowering this value unless you're running into trouble with memory pressure and
-        /// are confident that ``NIOSSLHandler`` is at fault.
+        /// Lower this value to limit retained memory. Doing so causes ``NIOSSLHandler`` to
+        /// reallocate memory more frequently, which can reduce performance, so lower it only when
+        /// you're experiencing memory pressure attributed to ``NIOSSLHandler``.
         public var maximumPreservedOutboundBufferCapacity: Int
 
         public init() {

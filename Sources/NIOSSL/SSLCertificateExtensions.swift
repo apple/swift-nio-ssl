@@ -19,8 +19,8 @@ extension NIOSSLCertificate {
     public struct _Extensions {
         private enum Storage {
             final class Deallocator {
-                /// `reference` is optional because `X509_get0_extensions` can return`nil` if no extensions are present.
-                /// We therefore need to handle the `nil` case as if this collection is empty.
+                /// `reference` is optional because `X509_get0_extensions` can return `nil` if no extensions are present.
+                /// Handle `nil` as an empty collection.
                 let reference: OpaquePointer?
 
                 init(takeOwnershipOf reference: OpaquePointer?) {
@@ -35,8 +35,8 @@ extension NIOSSLCertificate {
             }
 
             case owned(Deallocator)
-            /// `reference` is optional because `X509_get0_extensions` can return`nil` if no extensions are present.
-            /// We therefore need to handle the `nil` case as if this collection is empty.
+            /// `reference` is optional because `X509_get0_extensions` can return `nil` if no extensions are present.
+            /// Handle `nil` as an empty collection.
             case borrowed(reference: OpaquePointer?, owner: AnyObject)
 
             init(takeOwnershipOf reference: OpaquePointer?) {
@@ -57,9 +57,9 @@ extension NIOSSLCertificate {
                 }
             }
 
-            /// All operations accessing `reference` need to be implemented while guaranteeing that we still have a reference to the memory owner.
-            /// Otherwise `reference` could already be freed. This would result in undefined behaviour as we access a dangling pointer.
-            /// This method guarantees that `reference` is valid during execution of `body`.
+            /// Runs `body` while keeping the memory owner alive so `reference` stays valid.
+            ///
+            /// Accessing `reference` after its owner is freed causes undefined behavior.
             internal func withReference<Result>(
                 _ body: (OpaquePointer?) throws -> Result
             ) rethrows -> Result {
@@ -132,9 +132,9 @@ extension NIOSSLCertificate {
         /// only part of this type to keep a strong reference to the underlying storage of `reference`
         private let owner: AnyObject
 
-        /// All operations accessing `reference` need to be implemented while guaranteeing that we still have a reference to the memory `owner`.
-        /// Otherwise `reference` could already be freed. This would result in undefined behaviour as we access a dangling pointer.
-        /// This method guarantees that `reference` is valid during execution of `body`.
+        /// Runs `body` while keeping `owner` alive so `_reference` stays valid.
+        ///
+        /// Accessing `_reference` after `owner` is freed causes undefined behavior.
         func withReference<Result>(
             _ body: (OpaquePointer?) throws -> Result
         ) rethrows -> Result {
