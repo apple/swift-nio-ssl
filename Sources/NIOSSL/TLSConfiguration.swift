@@ -187,7 +187,7 @@ public enum CertificateVerification: Sendable {
         }
     }
 
-    /// Accepts connections without requiring a client certificate.
+    /// Accepts connections without requiring a peer certificate.
     ///
     /// Access this case through ``none`` or ``optionalVerification``.
     case none(NoneOptions)

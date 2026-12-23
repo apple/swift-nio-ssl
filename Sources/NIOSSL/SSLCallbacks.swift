@@ -73,7 +73,8 @@ public struct VerificationMetadata: Sendable, Hashable {
 
 /// A legacy custom verification callback invoked once per certificate in the peer's chain.
 ///
-/// BoringSSL calls this callback for each certificate in the peer's chain from root to leaf,
+/// BoringSSL usually calls this callback multiple times per connection — once for each certificate
+/// in the peer's complete certificate chain (including the root CA), proceeding from root to leaf —
 /// passing:
 ///
 /// 1. BoringSSL's verification result for the certificate.
@@ -124,8 +125,10 @@ public typealias NIOSSLCustomVerificationCallback = ([NIOSSLCertificate], EventL
 ///
 /// Because this callback runs on the event loop, you must not block or wait. You can perform
 /// asynchronous work off the event loop and complete the `EventLoopPromise` when verification
-/// finishes. Ensure it doesn't cause synchronous reentrant calls into ``NIOSSLHandler``. Calling
-/// into ``NIOSSLHandler`` after leaving the event loop context is safe.
+/// finishes. Ensure this callback doesn't cause any `ChannelHandler` to call back synchronously
+/// into the ``NIOSSLHandler`` that triggered it — reentrant calls into BoringSSL aren't supported
+/// and cause undefined behavior. Calling into ``NIOSSLHandler`` after leaving the event loop
+/// context is safe.
 ///
 /// > Warning: Setting this callback overrides _all_ certificate verification logic provided by
 /// > BoringSSL. Derive a validated chain *within* this callback (fetching any needed intermediate

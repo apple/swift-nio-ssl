@@ -301,7 +301,8 @@ public final class NIOSSLPrivateKey {
     ///
     /// Avoid this method when possible because it takes ownership without incrementing BoringSSL's
     /// reference count or duplicating the `EVP_PKEY` object, and frees it on deinitialization.
-    /// Prefer the convenience initializers instead.
+    /// Retain or duplicate the `EVP_PKEY` first (for example, with `EVP_PKEY_up_ref`) if you need
+    /// the original pointer to stay alive. Prefer the convenience initializers instead.
     static internal func fromUnsafePointer(takingOwnership pointer: OpaquePointer) -> NIOSSLPrivateKey {
         NIOSSLPrivateKey(withReference: pointer)
     }

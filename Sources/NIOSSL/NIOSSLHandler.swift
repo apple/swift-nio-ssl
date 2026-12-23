@@ -1009,7 +1009,8 @@ extension NIOSSLHandler {
     ///
     /// Leaves the underlying connection established while removing the TLS wrapper. The handler
     /// sends a `CLOSE_NOTIFY` alert and waits for the peer's `CLOSE_NOTIFY`. When the response
-    /// arrives, the handler flushes pending writes and removes itself from the pipeline. If the
+    /// arrives, the handler writes any remaining TLS data, removes itself from the pipeline, and
+    /// fails any unflushed buffered writes with ``NIOTLSUnwrappingError/unflushedWriteOnUnwrap``. If the
     /// shutdown times out, the handler fires an error through the pipeline and removes itself
     /// without closing the channel.
     ///
