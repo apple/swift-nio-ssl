@@ -53,7 +53,7 @@ let client = ClientBootstrap(group: group)
     }
 ```
 
-The most recent versions of SwiftNIO SSL support Swift 5.7 and newer. The minimum Swift version supported by SwiftNIO SSL releases are detailed below:
+The most recent versions of SwiftNIO SSL support Swift 6.2 and newer. The minimum Swift version supported by SwiftNIO SSL releases are detailed below:
 
 SwiftNIO SSL        | Minimum Swift Version
 --------------------|----------------------
@@ -63,7 +63,12 @@ SwiftNIO SSL        | Minimum Swift Version
 `2.23.0 ..< 2.23.2` | 5.5.2
 `2.23.2 ..< 2.26.0` | 5.6
 `2.26.0 ..< 2.27.0` | 5.7
-`2.27.0 ...`        | 5.8
+`2.27.0 ..< 2.29.3` | 5.8
+`2.29.3 ..< 2.31.0` | 5.9
+`2.31.0 ..< 2.35.0` | 5.10
+`2.35.0 ..< 2.37.0` | 6.0
+`2.37.0 ..< 2.38.0` | 6.1
+`2.38.0 ...`        | 6.2
 
 ## Topics
 
