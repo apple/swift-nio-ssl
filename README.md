@@ -43,7 +43,7 @@ let sslContext = try NIOSSLContext(configuration: configuration)
 let client = ClientBootstrap(group: group)
     .channelInitializer { channel in
         // Important: Initialize the handler inside `channelInitializer`.
-        let handler = try NIOSSLClientHandler(context: sslContext)
+        let handler = try NIOSSLClientHandler(context: sslContext, serverHostname: "example.com")
 
         [...]
         channel.pipeline.syncOperations.addHandler(handler)

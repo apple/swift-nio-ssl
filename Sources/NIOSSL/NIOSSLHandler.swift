@@ -959,8 +959,9 @@ extension Channel {
         }
     }
 
-    /// API to retrieve the identity of the TLS 1.3 pre-shared key that authenticated the connection.
-    /// See ``NIOSSLHandler/tls13PreSharedKeyIdentity``.
+    /// Retrieves the authenticating TLS 1.3 pre-shared key identity asynchronously from the pipeline's SSL handler.
+    ///
+    /// Queries ``NIOSSLHandler/tls13PreSharedKeyIdentity`` on the `ChannelPipeline`.
     public func nioSSL_tls13PreSharedKeyIdentity() -> EventLoopFuture<NIOTLS13PreSharedKey.Identity?> {
         self.pipeline.handler(type: NIOSSLHandler.self).map {
             $0.tls13PreSharedKeyIdentity
@@ -993,8 +994,9 @@ extension ChannelPipeline.SynchronousOperations {
         return handler.peerValidatedCertificateChain
     }
 
-    /// API to retrieve the identity of the TLS 1.3 pre-shared key that authenticated the connection.
-    /// See ``NIOSSLHandler/tls13PreSharedKeyIdentity``.
+    /// Retrieves the authenticating TLS 1.3 pre-shared key identity synchronously from the pipeline's SSL handler.
+    ///
+    /// Queries ``NIOSSLHandler/tls13PreSharedKeyIdentity`` directly on the `ChannelPipeline`.
     public func nioSSL_tls13PreSharedKeyIdentity() throws -> NIOTLS13PreSharedKey.Identity? {
         let handler = try self.handler(type: NIOSSLHandler.self)
         return handler.tls13PreSharedKeyIdentity

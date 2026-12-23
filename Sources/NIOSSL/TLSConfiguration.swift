@@ -187,7 +187,9 @@ public enum CertificateVerification: Sendable {
         }
     }
 
-    /// Usable through ``none`` and ``optionalVerification``.
+    /// Accepts connections without requiring a client certificate.
+    ///
+    /// Access this case through ``none`` or ``optionalVerification``.
     case none(NoneOptions)
 
     /// Validates certificates against the trust store without checking the hostname.
@@ -393,7 +395,7 @@ public struct TLSConfiguration {
     internal var _pskClientIdentityProvider: _NIOPSKClientIdentityProvider?
     internal var _pskServerIdentityProvider: _NIOPSKServerIdentityProvider?
 
-    /// A pre-shared key client callback that looks up a key from a hint and identity.
+    /// A pre-shared key client callback that returns a key and identity for a hint.
     @available(*, deprecated, message: "Deprecated in favor of pskClientProvider which can handle optional hint")
     public var pskClientCallback: NIOPSKClientIdentityCallback? {
         get {
@@ -423,7 +425,7 @@ public struct TLSConfiguration {
         }
     }
 
-    /// A pre-shared key client provider that looks up a key from an optional hint and identity.
+    /// A pre-shared key client provider that returns a key and identity for a client context.
     public var pskClientProvider: NIOPSKClientIdentityProvider? {
         get {
             if case .provider(let callback) = self._pskClientIdentityProvider {
@@ -896,7 +898,7 @@ extension TLSConfiguration {
 // MARK: Deprecated constructors.
 
 extension TLSConfiguration {
-    /// Create a TLS configuration for use with server-side contexts. This allows setting the ``NIOTLSCipher`` property specifically.
+    /// Creates a TLS configuration for server-side contexts with typed cipher suites.
     ///
     /// This provides sensible defaults while requiring that you provide any data that is necessary
     /// for server-side function. For client use, try ``TLSConfiguration/makeClientConfiguration()`` instead.

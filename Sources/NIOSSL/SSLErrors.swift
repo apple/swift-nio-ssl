@@ -87,10 +87,10 @@ public enum NIOSSLError: Error {
     case unableToValidateCertificate
     case cannotFindPeerIP
     case readInInvalidTLSState
-    /// The TLS connection closed without a `close_notify` alert.
+    /// The TLS connection closed without a close-notify alert.
     ///
     /// TLS authenticates application data, but TCP FIN and RST packets are not authenticated.
-    /// A well behaved peer sends an encrypted `close_notify` so the other side can distinguish a
+    /// A well-behaved peer sends an encrypted `close_notify` so the other side can distinguish a
     /// genuine close from a truncation attack. This error is reported when the TCP connection ends
     /// without that alert (a ragged EOF).
     ///
@@ -104,7 +104,7 @@ public enum NIOSSLError: Error {
     ///   from a complete response.
     ///
     /// NIOSSL reports this error because it does not know which protocol you are speaking.
-    /// Higher level clients that understand framing can suppress it except for EOF framed HTTP/1.
+    /// Higher-level clients that understand framing can suppress it except for EOF-framed HTTP/1.
     case uncleanShutdown
 }
 
@@ -267,13 +267,13 @@ extension NIOSSLExtraError {
     /// it would potentially spin loop indefinitely.
     static let noForwardProgress = NIOSSLExtraError(baseError: .noForwardProgress, description: nil)
 
-    /// A ``NIOTLS13PreSharedKey`` could not be created because its parameters are invalid.
+    /// A TLS 1.3 pre-shared key couldn’t be created because its parameters are invalid.
     public static let invalidTLS13PreSharedKey = NIOSSLExtraError(
         baseError: .invalidTLS13PreSharedKey,
         description: nil
     )
 
-    /// The TLS 1.3 pre-shared key settings of a ``TLSConfiguration`` conflict with other settings.
+    /// The TLS 1.3 pre-shared key settings conflict with other TLS configuration settings.
     public static let invalidTLS13PreSharedKeyConfiguration = NIOSSLExtraError(
         baseError: .invalidTLS13PreSharedKeyConfiguration,
         description: nil

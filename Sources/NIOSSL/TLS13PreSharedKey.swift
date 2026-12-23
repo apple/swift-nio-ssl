@@ -111,7 +111,7 @@ public struct NIOTLS13PreSharedKey: Sendable {
     ///   - identity: The identity of the pre-shared key.
     ///   - key: The secret key material. Must be a high-entropy secret value.
     ///   - hashFunction: The hash function associated with the key. Defaults to ``HashFunction/sha256``.
-    /// - throws: ``NIOSSLExtraError/invalidTLS13PreSharedKey`` if the external identity or key are empty, or if the
+    /// - throws: ``NIOSSLExtraError/invalidTLS13PreSharedKey`` if the external identity or key is empty, or if the
     ///     identity is too long to be encoded.
     public init(identity: Identity, key: NIOSSLSecureBytes, hashFunction: HashFunction = .sha256) throws {
         guard !identity.externalIdentity.isEmpty else {
@@ -256,9 +256,9 @@ public struct NIOTLS13PreSharedKeyClientResponse: Sendable, Hashable {
 /// ``NIOSSLClientHandler`` is starting the handshake, so it must not block or wait. To perform a slow lookup, leave
 /// the event loop and complete the promise when the lookup finishes. The callback must also take care to ensure that
 /// it does not cause any `ChannelHandler` to recursively call back into the ``NIOSSLHandler`` that triggered it, for
-/// example by closing the channel, as making re-entrant calls into BoringSSL is not supported by SwiftNIO and leads to
-/// undefined behaviour. It is acceptable to leave the event loop context and then call into the ``NIOSSLHandler``, as
-/// this will not be re-entrant.
+/// example by closing the channel, as making reentrant calls into BoringSSL is not supported by SwiftNIO and leads to
+/// undefined behavior. It is acceptable to leave the event loop context and then call into the ``NIOSSLHandler``, as
+/// this will not be reentrant.
 ///
 /// Identities must be unique. If the response holds no keys, clients using
 /// ``NIOTLS13PreSharedKeyPolicy/preSharedKeyOnly`` fail the connection without sending a ClientHello, while clients
@@ -310,9 +310,9 @@ public struct NIOTLS13PreSharedKeyServerResponse: Sendable, Hashable {
 /// TLS handshake, so it must not block or wait. To perform a slow lookup, leave the event loop and complete the
 /// promise when the lookup finishes. The callback must also take care to ensure that it does not cause any
 /// `ChannelHandler` to recursively call back into the ``NIOSSLHandler`` that triggered it, for example by closing
-/// the channel, as making re-entrant calls into BoringSSL is not supported by SwiftNIO and leads to undefined
-/// behaviour. It is acceptable to leave the event loop context and then call into the ``NIOSSLHandler``, as this
-/// will not be re-entrant.
+/// the channel, as making reentrant calls into BoringSSL is not supported by SwiftNIO and leads to undefined
+/// behavior. It is acceptable to leave the event loop context and then call into the ``NIOSSLHandler``, as this
+/// will not be reentrant.
 ///
 /// Identities must be unique. If the response holds multiple keys that match offered identities, the first of them is
 /// used. Keys that do not match any offered identity are ignored. If no returned keys match, servers using

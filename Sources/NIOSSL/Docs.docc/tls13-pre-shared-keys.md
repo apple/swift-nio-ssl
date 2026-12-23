@@ -1,6 +1,6 @@
 # TLS 1.3 Pre-Shared Keys
 
-Authenticating TLS 1.3 connections with external pre-shared keys instead of certificates.
+Authenticate TLS 1.3 connections with external pre-shared keys instead of certificates.
 
 ## Overview
 
@@ -36,11 +36,7 @@ the ClientHello is sent, and receives the hostname passed to ``NIOSSLClientHandl
 ``NIOTLS13PreSharedKeyClientResponse`` holding the keys to offer, and may do so asynchronously, for example after
 fetching a key from a secure store.
 
-```swift
-let configuration = TLSConfiguration.makeTLS13PreSharedKeyClientConfiguration { context, promise in
-    promise.succeed(.init(preSharedKeys: keyStore.keys(for: context.serverHostname)))
-}
-```
+@Snippet(path: "swift-nio-ssl/Snippets/TLS13PreSharedKeys", slice: "client")
 
 Identities are sent in the clear, so only offer the keys meant for that server. Every key is offered twice, once per
 supported TLS 1.3 hash function, so each key adds to the size of the ClientHello. Identities must be unique.
@@ -54,14 +50,10 @@ Servers look up keys with a ``NIOTLS13PreSharedKeyServerCallback``. The callback
 the client, and completes a promise with a ``NIOTLS13PreSharedKeyServerResponse`` holding the keys the server is
 willing to use. The promise may be completed asynchronously, for example after a database lookup.
 
-```swift
-let configuration = TLSConfiguration.makeTLS13PreSharedKeyServerConfiguration { context, promise in
-    promise.succeed(.init(preSharedKeys: keyStore.keys(for: context.offeredIdentities)))
-}
-```
+@Snippet(path: "swift-nio-ssl/Snippets/TLS13PreSharedKeys", slice: "server")
 
 The callback is invoked at most once per handshake. It is only invoked when the client offers TLS 1.3 and at least one
-TLS 1.3 PSK identity. ClientHellos with a malformed `pre_shared_key` extension are rejected without invoking it. The
+TLS 1.3 PSK identity. ClientHellos with a malformed `pre_shared_key` extension are rejected without invoking the callback. The
 offered identities and the ``NIOTLS13PreSharedKeyServerContext/serverHostname`` are controlled by the client, and are
 not authenticated when the callback runs.
 

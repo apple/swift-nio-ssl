@@ -26,10 +26,10 @@
 /// Unpack a PKCS#12 bundle to configure a ``TLSConfiguration``:
 ///
 /// ```swift
-/// let p12Bundle = NIOSSLPKCS12Bundle(file: pathToMyP12)
+/// let p12Bundle = try NIOSSLPKCS12Bundle(file: pathToMyP12)
 /// let config = TLSConfiguration.makeServerConfiguration(
-///     certificateChain: p12Bundle.certificateChain,
-///     privateKey: p12Bundle.privateKey
+///     certificateChain: p12Bundle.certificateChain.map { .certificate($0) },
+///     privateKey: .privateKey(p12Bundle.privateKey)
 /// )
 /// ```
 public struct NIOSSLPKCS12Bundle: Hashable {

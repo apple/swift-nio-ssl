@@ -47,12 +47,12 @@ enum CustomCallback: Sendable {
 /// let sslContext = try NIOSSLContext(configuration: configuration)
 ///
 /// // Create the universal bootstrap with `NIOSSLClientTLSProvider`.
-/// let tlsProvider = NIOSSLClientTLSProvider<ClientBootstrap>(context: sslContext, serverHostname: "example.com")
+/// let tlsProvider = try NIOSSLClientTLSProvider<ClientBootstrap>(context: sslContext, serverHostname: "example.com")
 /// let bootstrap = NIOClientTCPBootstrap(ClientBootstrap(group: group), tls: tlsProvider)
 ///
 /// // Bootstrap a connection using the universal bootstrap.
-/// let connection = bootstrap.enableTLS()
-///                      .connect(to: "example.com")
+/// let connection = try bootstrap.enableTLS()
+///                      .connect(host: "example.com", port: 443)
 ///                      .wait()
 /// ```
 public struct NIOSSLClientTLSProvider<Bootstrap: NIOClientTCPBootstrapProtocol>: NIOClientTLSProvider {
