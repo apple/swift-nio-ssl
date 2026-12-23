@@ -726,7 +726,9 @@ extension TLSConfiguration {
     /// Provides sensible defaults that you can use without customization. For server-side contexts,
     /// use ``TLSConfiguration/makeServerConfiguration(certificateChain:privateKey:)`` instead.
     ///
-    /// To customize fields, modify properties on the returned ``TLSConfiguration``.
+    /// To customize fields, modify properties on the returned ``TLSConfiguration``. In particular,
+    /// ``TLSConfiguration/applicationProtocols`` defaults to an empty array; set it if you need
+    /// Application-Layer Protocol Negotiation (ALPN), such as `["h2", "http/1.1"]` for HTTP/2.
     public static func makeClientConfiguration() -> TLSConfiguration {
         TLSConfiguration(
             cipherSuites: defaultCipherSuites,

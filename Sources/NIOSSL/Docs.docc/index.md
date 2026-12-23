@@ -16,40 +16,13 @@ SwiftNIO SSL also provides low-level primitives for configuring TLS connections.
 
 To secure a server connection, supply an X.509 certificate chain (in PEM or DER format; PEM is simpler to work with) and the private key for the leaf certificate. Wrap them in a ``TLSConfiguration`` to create a ``NIOSSLContext`` and initialize the handler:
 
-```swift
-let configuration = TLSConfiguration.makeServerConfiguration(
-    certificateChain: try NIOSSLCertificate.fromPEMFile("cert.pem").map { .certificate($0) },
-    privateKey: try .privateKey(.init(file: "key.pem", format: .pem))
-)
-let sslContext = try NIOSSLContext(configuration: configuration)
-
-let server = ServerBootstrap(group: group)
-    .childChannelInitializer { channel in
-        // Important: Initialize the handler inside `childChannelInitializer`.
-        let handler = NIOSSLServerHandler(context: sslContext)
-
-        [...]
-        channel.pipeline.syncOperations.addHandler(handler)
-        [...]
-    }
-```
+@Snippet(path: "swift-nio-ssl/Snippets/UsingNIOSSL", slice: "server")
 
 Client setup is simpler because you don't need a certificate chain or private key (though clients can provide them):
 
-```swift
-let configuration = TLSConfiguration.makeClientConfiguration()
-let sslContext = try NIOSSLContext(configuration: configuration)
+@Snippet(path: "swift-nio-ssl/Snippets/UsingNIOSSL", slice: "client")
 
-let client = ClientBootstrap(group: group)
-    .channelInitializer { channel in
-        // Important: Initialize the handler inside `channelInitializer`.
-        let handler = try NIOSSLClientHandler(context: sslContext)
-
-        [...]
-        channel.pipeline.syncOperations.addHandler(handler)
-        [...]
-    }
-```
+> Note: ``TLSConfiguration/makeClientConfiguration()`` leaves ``TLSConfiguration/applicationProtocols`` empty by default, which is appropriate for most non-HTTP protocols and HTTP/1.1. If you connect to a server that requires Application-Layer Protocol Negotiation (ALPN) --- such as HTTP/2 --- set `configuration.applicationProtocols` (for example, `["h2", "http/1.1"]` or `["h2"]`) before creating ``NIOSSLContext``.
 
 Recent versions of SwiftNIO SSL support Swift 6.2 and newer. The following table lists the minimum Swift version for each release:
 
