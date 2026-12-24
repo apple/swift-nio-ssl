@@ -38,6 +38,9 @@
 ///     )
 ///
 /// The created ``TLSConfiguration`` can then be safely used for your endpoint.
+///
+/// The bundle must contain a private key and the certificate for it. Loading any other bundle, such as a trust store,
+/// throws ``NIOSSLError/failedToLoadPrivateKey`` or ``NIOSSLError/failedToLoadCertificate``.
 public struct NIOSSLPKCS12Bundle: Hashable {
     /// The chain of ``NIOSSLCertificate`` objects in the PKCS#12 bundle.
     public let certificateChain: [NIOSSLCertificate]
@@ -60,7 +63,13 @@ public struct NIOSSLPKCS12Bundle: Hashable {
         // Successfully parsed, let's unpack. The key and cert are mandatory,
         // the ca stack is not.
         guard let actualCert = cert, let actualKey = pkey else {
-            fatalError("Failed to obtain cert and pkey from a PKC12 file")
+            // A PKCS#12 file doesn't have to contain a key: trust stores, for example, only contain certs.
+            // BoringSSL also only returns a cert if it matches the key. All other certs are in the ca stack.
+            let error = pkey == nil ? NIOSSLError.failedToLoadPrivateKey : NIOSSLError.failedToLoadCertificate
+            EVP_PKEY_free(pkey)
+            X509_free(cert)
+            caCerts.map { CNIOBoringSSLShims_sk_X509_pop_free($0, X509_free) }
+            throw error
         }
 
         let certStackSize = caCerts.map { CNIOBoringSSLShims_sk_X509_num($0) } ?? 0
@@ -184,8 +193,10 @@ extension NIOSSLPKCS12Bundle {
     /// certificates in the certificate chain.
     ///
     /// - Parameters:
-    ///   - passphrase: The password with which to protect this PKCS#12 file.
+    ///   - passphrase: The password with which to protect this PKCS#12 file, as a sequence of UTF-8 bytes.
     /// - Returns: An array of bytes making up the PKCS#12 file.
+    /// - Throws: A ``BoringSSLError`` if the private key doesn't belong to the "primary" certificate, or if the
+    ///   passphrase isn't valid UTF-8.
     public func serialize<Bytes: Collection>(
         passphrase: Bytes
     ) throws -> [UInt8] where Bytes.Element == UInt8 {
@@ -209,7 +220,7 @@ extension NIOSSLPKCS12Bundle {
             }
         }
 
-        let pkcs12 = try passphrase.withSecureCString { passphrase in
+        let result = try passphrase.withSecureCString { passphrase in
             privateKey.withUnsafeMutableEVPPKEYPointer { privateKey in
                 mainCertificate.withUnsafeMutableX509Pointer { certificate in
                     PKCS12_create(
@@ -226,6 +237,11 @@ extension NIOSSLPKCS12Bundle {
                     )
                 }
             }
+        }
+
+        // This fails if the private key doesn't match the certificate, for example.
+        guard let pkcs12 = result else {
+            throw BoringSSLError.unknownError(BoringSSLError.buildErrorStack())
         }
 
         defer {

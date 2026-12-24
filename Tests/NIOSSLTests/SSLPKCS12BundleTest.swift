@@ -12,6 +12,7 @@
 //
 //===----------------------------------------------------------------------===//
 
+@_implementationOnly import CNIOBoringSSL
 import Foundation
 import NIOCore
 import XCTest
@@ -450,6 +451,25 @@ class SSLPKCS12BundleTest: XCTestCase {
         return try body(path)
     }
 
+    /// Creates a PKCS#12 file. Unlike with ``NIOSSLPKCS12Bundle``, the private key or the certificate can be missing.
+    private static func makePKCS12(
+        privateKey: OpaquePointer? = nil,
+        certificate: OpaquePointer? = nil,
+        passphrase: String
+    ) throws -> [UInt8] {
+        let pkcs12 = try XCTUnwrap(PKCS12_create(passphrase, nil, privateKey, certificate, nil, 0, 0, 0, 0, 0))
+        defer {
+            PKCS12_free(pkcs12)
+        }
+
+        var bytes: UnsafeMutablePointer<UInt8>? = nil
+        let length = i2d_PKCS12(pkcs12, &bytes)
+        defer {
+            OPENSSL_free(bytes)
+        }
+        return Array(UnsafeBufferPointer(start: bytes, count: Int(length)))
+    }
+
     func testDecodingSimpleP12FromMemory() throws {
         let p12Bundle = try NIOSSLPKCS12Bundle(buffer: simpleP12, passphrase: "thisisagreatpassword".utf8)
         let expectedKey = try NIOSSLPrivateKey(bytes: Array(samplePemKey.utf8), format: .pem)
@@ -530,6 +550,32 @@ class SSLPKCS12BundleTest: XCTestCase {
         }
     }
 
+    func testDecodingP12WithoutPrivateKey() throws {
+        let certificate = try NIOSSLCertificate(bytes: .init(samplePemCert.utf8), format: .pem)
+        let trustStore = try certificate.withUnsafeMutableX509Pointer {
+            try Self.makePKCS12(certificate: $0, passphrase: "thisisagreatpassword")
+        }
+
+        XCTAssertThrowsError(
+            try NIOSSLPKCS12Bundle(buffer: trustStore, passphrase: "thisisagreatpassword".utf8)
+        ) { error in
+            XCTAssertEqual(error as? NIOSSLError, .failedToLoadPrivateKey)
+        }
+    }
+
+    func testDecodingP12WithoutCertificate() throws {
+        let privateKey = try NIOSSLPrivateKey(bytes: .init(samplePemKey.utf8), format: .pem)
+        let keyStore = try privateKey.withUnsafeMutableEVPPKEYPointer {
+            try Self.makePKCS12(privateKey: $0, passphrase: "thisisagreatpassword")
+        }
+
+        XCTAssertThrowsError(
+            try NIOSSLPKCS12Bundle(buffer: keyStore, passphrase: "thisisagreatpassword".utf8)
+        ) { error in
+            XCTAssertEqual(error as? NIOSSLError, .failedToLoadCertificate)
+        }
+    }
+
     func testEquatableAndHashable() throws {
         let bundle1_a = try NIOSSLPKCS12Bundle(buffer: simpleP12, passphrase: "thisisagreatpassword".utf8)
         let bundle1_b = try NIOSSLPKCS12Bundle(buffer: simpleP12, passphrase: "thisisagreatpassword".utf8)
@@ -587,6 +633,25 @@ class SSLPKCS12BundleTest: XCTestCase {
                 passphrase: "thisisagreatpasswordbutnottherightone".utf8
             )
         ) { error in
+            XCTAssertNotNil(error as? BoringSSLError)
+        }
+    }
+
+    func testMakePKCS12_PrivateKeyOfAnotherCertificate() throws {
+        let bundle = NIOSSLPKCS12Bundle(
+            certificateChain: [try NIOSSLCertificate(bytes: .init(multiSanCert.utf8), format: .pem)],
+            privateKey: try NIOSSLPrivateKey(bytes: .init(samplePemKey.utf8), format: .pem)
+        )
+
+        XCTAssertThrowsError(try bundle.serialize(passphrase: "thisisagreatpassword".utf8)) { error in
+            XCTAssertNotNil(error as? BoringSSLError)
+        }
+    }
+
+    func testMakePKCS12_PassphraseIsNotUTF8() throws {
+        let bundle = try NIOSSLPKCS12Bundle(buffer: simpleP12, passphrase: "thisisagreatpassword".utf8)
+
+        XCTAssertThrowsError(try bundle.serialize(passphrase: [0xff])) { error in
             XCTAssertNotNil(error as? BoringSSLError)
         }
     }
