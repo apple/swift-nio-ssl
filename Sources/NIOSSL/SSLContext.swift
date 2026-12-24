@@ -353,8 +353,10 @@ public final class NIOSSLContext {
     ) throws {
         guard boringSSLIsInitialized else { fatalError("Failed to initialize BoringSSL") }
 
-        // Validate the TLS 1.3 pre-shared key configuration up front, so that invalid configurations fail before we
-        // do any other work.
+        // Validate the raw public key and TLS 1.3 pre-shared key configurations up front, so that invalid
+        // configurations fail before we do any other work. Raw public keys go first: NIOSSL doesn't support
+        // combining them with TLS 1.3 pre-shared keys yet.
+        try configuration.validateRawPublicKeySettings()
         let tls13PreSharedKeySettings = try configuration.resolveTLS13PreSharedKeySettings()
 
         guard let context = SSL_CTX_new(TLS_method()) else {
@@ -524,6 +526,16 @@ public final class NIOSSLContext {
                 try handle.usePrivateKeySource(pkey)
             }
 
+            if let rawPublicKeyIdentity = configuration.rawPublicKeyIdentity {
+                let x509configured = (configuration.certificateChain.count >= 1) && (configuration.privateKey != nil)
+                try NIOSSLContext.addRawPublicKeyCredential(
+                    rawPublicKeyIdentity,
+                    signingAlgorithms: configuration.signingSignatureAlgorithms,
+                    alsoOfferX509: x509configured,
+                    context: context
+                )
+            }
+
             if configuration.encodedApplicationProtocols.count > 0 {
                 try NIOSSLContext.setAlpnProtocols(configuration.encodedApplicationProtocols, context: context)
                 NIOSSLContext.setAlpnCallback(context: context)
@@ -686,6 +698,62 @@ extension NIOSSLContext {
             { alpnCallback(ssl: $0, out: $1, outlen: $2, in: $3, inlen: $4, appData: $5) },
             nil
         )
+    }
+}
+
+// Raw public keys (RFC 7250)
+extension NIOSSLContext {
+    /// Offers `identity` as a raw public key, next to any X.509 identity of `context`.
+    ///
+    /// BoringSSL tries added credentials before the X.509 identity that `SSL_CTX_use_certificate` and
+    /// `SSL_CTX_use_PrivateKey` configure, so a server uses the raw public key whenever the client accepts it.
+    private static func addRawPublicKeyCredential(
+        _ identity: NIOSSLPrivateKey,
+        signingAlgorithms: [SignatureAlgorithm]?,
+        alsoOfferX509: Bool,
+        context: OpaquePointer
+    ) throws {
+        // The errors we report come from the error queue, so start with an empty one.
+        ERR_clear_error()
+        // Validation rejected custom keys, so this is a native key.
+        let credential = identity.withUnsafeMutableEVPPKEYPointer { SSL_CREDENTIAL_new_raw_public_key($0) }
+        guard let credential else {
+            throw BoringSSLError.unknownError(BoringSSLError.buildErrorStack())
+        }
+        defer {
+            // Release our reference. Once added, the context holds its own.
+            SSL_CREDENTIAL_free(credential)
+        }
+
+        // A credential must not be modified after it's added, so configure it first.
+        if let signingAlgorithms {
+            let returnCode =
+                signingAlgorithms
+                .map { $0.rawValue }
+                .withUnsafeBufferPointer { algo in
+                    SSL_CREDENTIAL_set1_signing_algorithm_prefs(credential, algo.baseAddress, algo.count)
+                }
+            if returnCode != 1 {
+                throw BoringSSLError.unknownError(BoringSSLError.buildErrorStack())
+            }
+        }
+
+        if SSL_CTX_add1_credential(context, credential) != 1 {
+            throw BoringSSLError.unknownError(BoringSSLError.buildErrorStack())
+        }
+
+        // A client derives the certificate types it offers from the added credentials alone, which would leave
+        // out the X.509 identity. Offer both, and let the server choose. Servers ignore this setting.
+        if alsoOfferX509 {
+            // BoringSSL only checks that the list is valid, so this can't fail.
+            let certificateTypes = [UInt8(TLSEXT_cert_type_rpk), UInt8(TLSEXT_cert_type_x509)]
+            let returnCode = SSL_CTX_set1_available_client_cert_types(
+                context,
+                certificateTypes,
+                certificateTypes.count
+            )
+            precondition(1 == returnCode)
+        }
     }
 }
 
