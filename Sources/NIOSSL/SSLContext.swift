@@ -408,6 +408,22 @@ public final class NIOSSLContext {
             returnCode = SSL_CTX_set_cipher_list(context, configuration.cipherSuites)
             precondition(1 == returnCode)
 
+            // TLS 1.3 cipher suites. BoringSSL configures these separately from the pre-TLS 1.3 cipher
+            // list, using cipher suite IDs rather than cipher strings. Leaving the list unset (or empty)
+            // keeps BoringSSL's built-in preference order.
+            if let tls13CipherSuites = configuration.tls13CipherSuites, !tls13CipherSuites.isEmpty {
+                returnCode =
+                    tls13CipherSuites
+                    .map { $0.rawValue }
+                    .withUnsafeBufferPointer { cipherIDs in
+                        SSL_CTX_set1_tls13_ciphers(context, cipherIDs.baseAddress, nil, cipherIDs.count)
+                    }
+                if returnCode != 1 {
+                    let errorStack = BoringSSLError.buildErrorStack()
+                    throw BoringSSLError.unknownError(errorStack)
+                }
+            }
+
             // Curves list.
             let groupIDs = resolveGroupIDs(for: configuration.curves)
             returnCode =

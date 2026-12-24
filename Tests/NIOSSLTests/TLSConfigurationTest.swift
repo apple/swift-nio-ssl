@@ -1782,7 +1782,7 @@ class TLSConfigurationTest: XCTestCase {
         // so that we're testing these best effort functions.
         XCTAssertEqual(
             MemoryLayout<TLSConfiguration>.size,
-            274,
+            282,
             "TLSConfiguration has changed size: you probably need to update this test!"
         )
 
@@ -1825,6 +1825,7 @@ class TLSConfigurationTest: XCTestCase {
             { $0.minimumTLSVersion = .tlsv13 },
             { $0.maximumTLSVersion = .tlsv12 },
             { $0.cipherSuites = "AES" },
+            { $0.tls13CipherSuites = [.TLS_AES_256_GCM_SHA384] },
             { $0.curves = [.x25519] },
             { $0.cipherSuiteValues = [.TLS_RSA_WITH_AES_256_CBC_SHA] },
             { $0.verifySignatureAlgorithms = [.ed25519] },

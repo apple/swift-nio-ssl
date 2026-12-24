@@ -897,6 +897,14 @@ extension NIOSSLHandler {
         self.connection.getTLSVersionForConnection()
     }
 
+    /// The cipher suite negotiated for this connection, or `nil` if the handshake has not yet
+    /// negotiated one.
+    ///
+    /// This variable **is not thread-safe**: you **must** call it from the correct event loop thread.
+    internal var _testOnly_negotiatedCipherSuite: NIOTLSCipher? {
+        self.connection.getNegotiatedCipherSuite()
+    }
+
     /// Return a NIOSSLCertificate from the verified peer after handshake has completed.
     ///
     /// Similar to getTlsVersionForConnection this **is not thread safe**.
