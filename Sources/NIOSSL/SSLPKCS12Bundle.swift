@@ -195,8 +195,8 @@ extension NIOSSLPKCS12Bundle {
     /// - Parameters:
     ///   - passphrase: The password with which to protect this PKCS#12 file, as a sequence of UTF-8 bytes.
     /// - Returns: An array of bytes making up the PKCS#12 file.
-    /// - Throws: A ``BoringSSLError`` if the private key doesn't belong to the "primary" certificate, or if the
-    ///   passphrase isn't valid UTF-8.
+    /// - Throws: A ``BoringSSLError`` if BoringSSL can't create the bundle, such as when the private key doesn't match
+    ///   the "primary" certificate or the passphrase can't be encoded.
     public func serialize<Bytes: Collection>(
         passphrase: Bytes
     ) throws -> [UInt8] where Bytes.Element == UInt8 {

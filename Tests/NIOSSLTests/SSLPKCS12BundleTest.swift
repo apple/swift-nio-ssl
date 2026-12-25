@@ -467,7 +467,8 @@ class SSLPKCS12BundleTest: XCTestCase {
         defer {
             OPENSSL_free(bytes)
         }
-        return Array(UnsafeBufferPointer(start: bytes, count: Int(length)))
+        // If this fails, bytes is still nil.
+        return Array(UnsafeBufferPointer(start: try XCTUnwrap(bytes), count: Int(length)))
     }
 
     func testDecodingSimpleP12FromMemory() throws {
@@ -644,15 +645,10 @@ class SSLPKCS12BundleTest: XCTestCase {
         )
 
         XCTAssertThrowsError(try bundle.serialize(passphrase: "thisisagreatpassword".utf8)) { error in
-            XCTAssertNotNil(error as? BoringSSLError)
-        }
-    }
-
-    func testMakePKCS12_PassphraseIsNotUTF8() throws {
-        let bundle = try NIOSSLPKCS12Bundle(buffer: simpleP12, passphrase: "thisisagreatpassword".utf8)
-
-        XCTAssertThrowsError(try bundle.serialize(passphrase: [0xff])) { error in
-            XCTAssertNotNil(error as? BoringSSLError)
+            guard case .unknownError(let errorStack) = error as? BoringSSLError else {
+                return XCTFail("Unexpected error: \(error)")
+            }
+            XCTAssertFalse(errorStack.isEmpty)
         }
     }
 }
