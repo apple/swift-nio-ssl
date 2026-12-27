@@ -453,7 +453,7 @@ extension NIOSSLCertificate: Hashable {
 extension NIOSSLCertificate: CustomStringConvertible {
 
     public var description: String {
-        let serialNumber = self.serialNumber.map { String($0, radix: 16) }.reduce("", +)
+        let serialNumber = self.serialNumber.map { ($0 < 0x10 ? "0" : "") + String($0, radix: 16) }.reduce("", +)
         var desc = "<NIOSSLCertificate;serial_number=\(serialNumber)"
         if let commonNameBytes = self.commonName() {
             let commonName = String(decoding: commonNameBytes, as: UTF8.self)
