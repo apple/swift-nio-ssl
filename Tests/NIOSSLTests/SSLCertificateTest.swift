@@ -552,6 +552,16 @@ class SSLCertificateTest: XCTestCase {
         XCTAssertEqual(debugString, expectedDebugDescription)
     }
 
+    func testPrintingDebugDetailsPadsSerialNumberBytes() throws {
+        // The second to last byte of this serial number is 0x0a.
+        let expectedDebugDescription =
+            "<NIOSSLCertificate;serial_number=4d234b91f83c622612abe7e7ad73f6e6dc600a45;common_name=badCertificateAuthority>"
+        let cert = try assertNoThrowWithValue(NIOSSLCertificate(bytes: .init(sampleExpiredCA.utf8), format: .pem))
+        let debugString = String(describing: cert)
+
+        XCTAssertEqual(debugString, expectedDebugDescription)
+    }
+
     func testNotValidBefore() throws {
         let cert = try NIOSSLCertificate(bytes: .init(samplePemCert.utf8), format: .pem)
         let notValidBeforeSeconds = cert.notValidBefore
